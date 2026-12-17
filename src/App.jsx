@@ -40,7 +40,7 @@ const App = () => {
   // App, so the API is same-origin in production (an empty base yields relative
   // paths). Override with REACT_APP_API_BASE_URL for local development, e.g.
   // http://localhost:8080 when running the CRA dev server against the backend.
-  const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || '';
+  const API_BASE_URL = import.meta.env.REACT_APP_API_BASE_URL || '';
 
   const mathOptimizer = new MathOptimizer(); 
 
@@ -231,7 +231,7 @@ const App = () => {
     <div className={`App ${darkMode ? 'dark-mode' : 'light-mode'}`}>
       <header className="App-header">
         <img 
-          src={`${process.env.PUBLIC_URL}/${darkMode ? 'SUSTAINOriginalWhiteTransparentCropped.png' : 'SUSTAINOriginalBlackTransparentCropped.png'}`} 
+          src={`${import.meta.env.BASE_URL}${darkMode ? 'SUSTAINOriginalWhiteTransparentCropped.png' : 'SUSTAINOriginalBlackTransparentCropped.png'}`} 
           alt="SUSTAIN Logo" 
           className="App-logo" 
         />
