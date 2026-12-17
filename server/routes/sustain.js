@@ -178,7 +178,8 @@ router.post('/', async (req, res) => {
    * @param {Object} res - Express response object.
    */
   try {
-    const { userInput, model } = req.body;
+    // Express 5 leaves req.body undefined when the request has no JSON body
+    const { userInput, model } = req.body ?? {};
 
     // Input validation
     if (!userInput || typeof userInput !== 'string') {

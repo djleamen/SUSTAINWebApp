@@ -115,11 +115,15 @@ app.use((err, req, res, next) => {
   next(err);
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, (error) => {
   /**
    * Starts the Express server and listens on the specified port.
    * 
-   * @param {number} PORT - The port number to listen on.
+   * @param {Error} [error] - Set by Express 5 when the server can't listen,
+   *   for example when the port is in use. Express 4 throws instead.
    */
+  if (error) {
+    throw error;
+  }
   console.log(`Server is running on port ${PORT}`);
 });
