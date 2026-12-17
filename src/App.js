@@ -8,7 +8,7 @@
  * Last Modified: Jan 2026
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import './App.css';
 import ChatArea from './components/ChatArea';
 import InputArea from './components/InputArea';
@@ -17,6 +17,7 @@ import InfoModal from './components/InfoModal';
 import SettingsModal from './components/SettingsModal';
 import { log, logError } from './utils/logger';
 import MathOptimizer from './utils/MathOptimizer';
+import { chatFilename, downloadText, formatChatTranscript, hasConversation } from './utils/chatExport';
 
 const App = () => {
   /**
@@ -25,6 +26,9 @@ const App = () => {
    * @returns {JSX.Element} The rendered App component.
    */
   const [messages, setMessages] = useState([]);
+  // Bumped by Clear Chat. A reply that arrives after a clear belongs to the
+  // old conversation, so it is dropped instead of reappearing in the new one.
+  const chatGenerationRef = useRef(0);
   const [totalPercentageSaved, setTotalPercentageSaved] = useState(0);
   const [messageCount, setMessageCount] = useState(0);
   const [showInfo, setShowInfo] = useState(false);
@@ -76,6 +80,8 @@ const App = () => {
      * @param {string} userInput - The user's input message.
      */
     log(`User sent message: ${userInput}`);
+    const generation = chatGenerationRef.current;
+    const clearedSinceSent = () => generation !== chatGenerationRef.current;
   
     // Optimistically update UI
     setMessages(prevMessages => [...prevMessages, { sender: 'You', text: userInput }]);
@@ -110,6 +116,7 @@ const App = () => {
       if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
   
       const data = await response.json();
+      if (clearedSinceSent()) return;
       const { responseText, percentageSaved } = data;
   
       if (!responseText || typeof percentageSaved !== "number") {
@@ -146,6 +153,7 @@ const App = () => {
     } catch (error) {
       logError(error);
       console.error('Error sending message:', error);
+      if (clearedSinceSent()) return;
       
       setMessages(prevMessages => [
         /**
@@ -171,6 +179,34 @@ const App = () => {
       ...prevMessages,
       { sender: 'System', text: `Now using ${newModel}`, system: true }
     ]);
+  };
+
+  const handleSaveChat = () => {
+    /**
+     * Downloads the conversation as a text file (like the desktop app's Save Chat).
+     */
+    const filename = chatFilename();
+    downloadText(formatChatTranscript(messages), filename);
+    log(`Chat saved as ${filename}`);
+    setMessages(prevMessages => [
+      ...prevMessages,
+      { sender: 'System', text: `Chat saved as ${filename}`, system: true }
+    ]);
+  };
+
+  const handleClearChat = () => {
+    /**
+     * Clears the conversation after the user confirms.
+     *
+     * @returns {boolean} Whether the chat was cleared.
+     */
+    if (!window.confirm('Clear the chat? Messages you haven\'t saved will be lost.')) {
+      return false;
+    }
+    chatGenerationRef.current += 1;
+    setMessages([{ sender: 'System', text: 'Chat history cleared.', system: true }]);
+    log('Chat history cleared');
+    return true;
   };
 
   /**
@@ -221,6 +257,9 @@ const App = () => {
           apiBaseUrl={API_BASE_URL}
           model={model}
           setModel={handleModelChange}
+          canManageChat={hasConversation(messages)}
+          onSaveChat={handleSaveChat}
+          onClearChat={handleClearChat}
         />
       )}
     </div>
