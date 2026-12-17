@@ -174,7 +174,7 @@ class MathOptimizer {
         return result;
       } catch (evaluationError) {
         // Re-throw with a more specific error message
-        throw new Error(`Invalid mathematical expression: ${evaluationError.message}`);
+        throw new Error(`Invalid mathematical expression: ${evaluationError.message}`, { cause: evaluationError });
       }
     }
   }

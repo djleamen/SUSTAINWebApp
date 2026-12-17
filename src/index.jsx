@@ -12,8 +12,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './App.css';
-
-const { log, logError } = require('./utils/logger');
+import { log, logError } from './utils/logger';
 
 log('Application has started');
 log('Logging system is operational');

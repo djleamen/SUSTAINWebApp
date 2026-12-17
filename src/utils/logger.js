@@ -78,4 +78,4 @@ const getLogs = () => {
   return readStoredLogs();
 };
 
-module.exports = { log, logError, getLogs };
+export { log, logError, getLogs };
