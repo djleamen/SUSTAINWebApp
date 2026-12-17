@@ -12,7 +12,10 @@ import { useState, useEffect } from 'react';
 import PropTypes from 'prop-types';
 import './SettingsModal.css';
 
-const SettingsModal = ({ onClose, darkMode, setDarkMode, apiBaseUrl, model, setModel }) => {
+const SettingsModal = ({
+  onClose, darkMode, setDarkMode, apiBaseUrl, model, setModel,
+  canManageChat, onSaveChat, onClearChat,
+}) => {
   /**
    * SettingsModal component to adjust app settings.
    * 
@@ -22,6 +25,9 @@ const SettingsModal = ({ onClose, darkMode, setDarkMode, apiBaseUrl, model, setM
    * @param {string} apiBaseUrl - Base URL for the API.
    * @param {string} model - Currently selected AI model.
    * @param {Function} setModel - Function to set the selected AI model.
+   * @param {boolean} canManageChat - Whether there is a conversation to save or clear.
+   * @param {Function} onSaveChat - Downloads the conversation.
+   * @param {Function} onClearChat - Clears the conversation; returns true if it did.
    * @returns {JSX.Element} The rendered SettingsModal component.
    */
   const [co2Savings, setCo2Savings] = useState(null);
@@ -110,6 +116,26 @@ const SettingsModal = ({ onClose, darkMode, setDarkMode, apiBaseUrl, model, setM
           {darkMode ? "🌙 Dark Mode Enabled" : "☀️ Light Mode Enabled"}
         </button>
   
+        {/* Save / Clear Chat */}
+        <div className="chat-actions">
+          <button
+            type="button"
+            className="save-chat-button"
+            onClick={() => { onSaveChat(); onClose(); }}
+            disabled={!canManageChat}
+          >
+            💾 Save Chat
+          </button>
+          <button
+            type="button"
+            className="clear-chat-button"
+            onClick={() => { if (onClearChat()) onClose(); }}
+            disabled={!canManageChat}
+          >
+            🗑️ Clear Chat
+          </button>
+        </div>
+
         {/* CO₂ Savings Button */}
         <button onClick={fetchCo2Savings} className="calculate-co2-button">
           {loading ? "Calculating..." : "Calculate CO₂ Savings"}
@@ -137,7 +163,10 @@ SettingsModal.propTypes = {
   setDarkMode: PropTypes.func.isRequired,
   apiBaseUrl: PropTypes.string.isRequired,
   model: PropTypes.string.isRequired,
-  setModel: PropTypes.func.isRequired
+  setModel: PropTypes.func.isRequired,
+  canManageChat: PropTypes.bool.isRequired,
+  onSaveChat: PropTypes.func.isRequired,
+  onClearChat: PropTypes.func.isRequired
 };
 
 export default SettingsModal;
