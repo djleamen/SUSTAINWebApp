@@ -10,5 +10,6 @@ export default defineConfig({
   server: { port: 3000, strictPort: true },
   // The Azure deployment serves the static build from build/.
   build: { outDir: 'build' },
-  test: { globals: true },
+  // jsdom matches the test environment react-scripts used.
+  test: { globals: true, environment: 'jsdom' },
 });
