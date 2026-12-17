@@ -80,6 +80,56 @@
   box-shadow: 0px 4px 6px rgba(0, 0, 0, 0.1);
 }
 
+/* Save / Clear Chat: two buttons sharing the width of one */
+.chat-actions {
+  display: flex;
+  gap: 12px;
+  width: 366px;
+  margin: 0 auto 18px;
+}
+
+.save-chat-button, .clear-chat-button {
+  flex: 1;
+  padding: 14px;
+  font-size: 16px;
+  font-weight: bold;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.3s ease-in-out;
+  font-family: "Lexend", sans-serif;
+  box-shadow: 0px 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+.save-chat-button {
+  background-color: #4CAD75;
+  color: white;
+  border: none;
+}
+
+.save-chat-button:hover:not(:disabled) {
+  background-color: #0E4D3D;
+}
+
+.clear-chat-button {
+  background-color: transparent;
+  color: #B3261E;
+  border: 2px solid #B3261E;
+}
+
+.clear-chat-button:hover:not(:disabled) {
+  background-color: rgba(179, 38, 30, 0.08);
+}
+
+.dark-mode .clear-chat-button {
+  color: #F2B8B5;
+  border-color: #F2B8B5;
+}
+
+.save-chat-button:disabled, .clear-chat-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* CO₂ Savings Text */
 .co2-text {
   font-size: 16px;

@@ -17,6 +17,7 @@ import InfoModal from './components/InfoModal';
 import SettingsModal from './components/SettingsModal';
 import { log, logError } from './utils/logger';
 import MathOptimizer from './utils/MathOptimizer';
+import { chatFilename, downloadText, formatChatTranscript, hasConversation } from './utils/chatExport';
 
 const App = () => {
   /**
@@ -173,6 +174,33 @@ const App = () => {
     ]);
   };
 
+  const handleSaveChat = () => {
+    /**
+     * Downloads the conversation as a text file (like the desktop app's Save Chat).
+     */
+    const filename = chatFilename();
+    downloadText(formatChatTranscript(messages), filename);
+    log(`Chat saved as ${filename}`);
+    setMessages(prevMessages => [
+      ...prevMessages,
+      { sender: 'System', text: `Chat saved as ${filename}`, system: true }
+    ]);
+  };
+
+  const handleClearChat = () => {
+    /**
+     * Clears the conversation after the user confirms.
+     *
+     * @returns {boolean} Whether the chat was cleared.
+     */
+    if (!window.confirm('Clear the chat? Messages you haven\'t saved will be lost.')) {
+      return false;
+    }
+    setMessages([{ sender: 'System', text: 'Chat history cleared.', system: true }]);
+    log('Chat history cleared');
+    return true;
+  };
+
   /**
    * Calculates the average token savings per message.
    * 
@@ -221,6 +249,9 @@ const App = () => {
           apiBaseUrl={API_BASE_URL}
           model={model}
           setModel={handleModelChange}
+          canManageChat={hasConversation(messages)}
+          onSaveChat={handleSaveChat}
+          onClearChat={handleClearChat}
         />
       )}
     </div>
