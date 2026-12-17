@@ -17,14 +17,12 @@ export default [
       ...js.configs.recommended.rules,
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
-      // Same options as CRA's eslint-config-react-app, plus an ignore pattern
-      // because JSX usage isn't visible to no-unused-vars without
-      // eslint-plugin-react.
+      // Same options as CRA's eslint-config-react-app. ESLint 10 counts JSX
+      // usage (<App />) as a use, so components need no ignore pattern.
       'no-unused-vars': ['error', {
         args: 'none',
         caughtErrors: 'none',
         ignoreRestSiblings: true,
-        varsIgnorePattern: '^[A-Z_]',
       }],
     },
   },
