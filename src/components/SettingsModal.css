@@ -101,7 +101,8 @@
 }
 
 .save-chat-button {
-  background-color: #4CAD75;
+  /* Darker than the #4CAD75 brand green so white text reaches 4.5:1 (5.0:1). */
+  background-color: #2E7D52;
   color: white;
   border: none;
 }

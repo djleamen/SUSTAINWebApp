@@ -108,3 +108,34 @@ test('Clear Chat asks first, then empties the chat', async () => {
   expect(chatText()).toContain('Chat history cleared.');
   expect(container.querySelector('.SettingsModal')).toBeNull();
 });
+
+test('a reply that arrives after Clear Chat is dropped', async () => {
+  const pending = [];
+  originals.fetch = globalThis.fetch;
+  globalThis.fetch = () => new Promise((resolve, reject) => pending.push({ resolve, reject }));
+  const reply = (text) => ({ ok: true, json: async () => ({ responseText: text, percentageSaved: 10 }) });
+  try {
+    act(() => root.render(<App />));
+    await send('tell me about solar power');
+    await send('and wind power');
+
+    openSettings();
+    act(() => button('Clear Chat').click());
+
+    // Both requests were sent before the clear: one succeeds, one fails.
+    await act(async () => {
+      pending[0].resolve(reply('Solar power is great.'));
+      pending[1].reject(new Error('network down'));
+    });
+    expect(chatText()).not.toContain('Solar power is great.');
+    expect(chatText()).not.toContain('error');
+    expect(chatText()).toContain('Chat history cleared.');
+
+    // A message sent after the clear still gets its reply.
+    await send('what about hydro');
+    await act(async () => pending[2].resolve(reply('Hydro is steady.')));
+    expect(chatText()).toContain('Hydro is steady.');
+  } finally {
+    globalThis.fetch = originals.fetch;
+  }
+});
