@@ -2,8 +2,10 @@
   "name": "sustain-chat",
   "version": "1.0.0",
   "description": "SUSTAIN Chat Application",
-  "type": "module",
   "main": "index.js",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
   "scripts": {
     "start": "serve -s build",
     "build": "vite build",
