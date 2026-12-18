@@ -347,6 +347,17 @@ function readWord(text, start, tokens) {
   throw new SyntaxError(`Not a math word: ${word}`);
 }
 
+function readDigits(text, number, tokens) {
+  // A number written in digits; number is its match. Returns where it ends.
+  const end = number.index + number[0].length;
+  // A lone 0 before an x is a hex number ("0x10"), not 0 times 10
+  if (number[0] === '0' && /x/i.test(text[end] ?? '')) throw new SyntaxError('Hex number');
+  // Checked before the digits become a BigInt, which takes time to reduce
+  if (number[0].length > MAX_DIGITS) throw new RangeError('Too long to answer here');
+  tokens.push({ type: 'number', value: Fraction.parse(number[0]) });
+  return end;
+}
+
 function tokenize(text) {
   const tokens = [];
   let i = 0;
@@ -357,14 +368,7 @@ function tokenize(text) {
     if (char === ' ') {
       i++;
     } else if (number) {
-      // A lone 0 before an x is a hex number ("0x10"), not 0 times 10
-      if (number[0] === '0' && /x/i.test(text[DECIMAL.lastIndex] ?? '')) {
-        throw new SyntaxError('Hex number');
-      }
-      // Checked before the digits become a BigInt, which takes time to reduce
-      if (number[0].length > MAX_DIGITS) throw new RangeError('Too long to answer here');
-      tokens.push({ type: 'number', value: Fraction.parse(number[0]) });
-      i = DECIMAL.lastIndex;
+      i = readDigits(text, number, tokens);
     } else if (text.startsWith('**', i)) {
       tokens.push({ type: '^' });
       i += 2;
