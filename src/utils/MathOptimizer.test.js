@@ -218,6 +218,10 @@ describe('MathOptimizer decimals and number words', () => {
       ["what's 2 plus 2, thanks!", 4],
       ['What\u2019s 2+2?', 4], // a phone's curly apostrophe
       ['6 over 3, thanks', 2],
+      ['(2+3)?', 5],
+      ['2+2 ?', 4],
+      ['what is 2 plus 2??', 4],
+      ['2 + 2 = ? thanks', 4],
       ['twenty\u2212five plus one', 16], // the minus sign is not a hyphen
       ['6×7', 42],
       ['2^\u22121', 0.5],
@@ -240,6 +244,7 @@ describe('MathOptimizer decimals and number words', () => {
       '1,000 plus 1', '1,5 plus 1', '3! plus 1', '2 plus 2!', '$5 plus 3', '5–3', '2?3', '"2+2"',
       'one plus four!', '2 plus eleven!', 'FOUR! plus 1', // a factorial after a number word
       'twenty zero plus one', 'zero hundred plus one', 'one thousand zero plus one', // not numbers
+      '2+?+3', '2 plus ? plus 3', '2 times ? minus 3', // a "?" may stand for a number
     ];
     for (const question of questions) expect(typeof optimizer.solveMath(question), question).toBe('string');
   });

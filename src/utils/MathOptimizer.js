@@ -69,9 +69,10 @@ const QUESTION_START = /^(what is|what['\u2019]s|whats|please|can you|please tel
 // A typed minus sign is always a minus, never a hyphen, so it gets a space before
 // it: "twenty−five" is 20 - 5, and "2^−1" stays 2^ -1
 const TYPED_OPERATORS = { '\u2212': ' -', '×': '*', '÷': '/' };
-// "?" anywhere, and a comma before a space or the end ("1,000" and "1,5" are
-// left for the API)
-const QUESTION_PUNCTUATION = /\?|,(?=\s|$)/g;
+// A comma before a space or the end ("1,000" and "1,5" are left for the API)
+const QUESTION_PUNCTUATION = /,(?=\s|$)/g;
+// A digit or a word, to find where the last number in a question ends
+const DIGIT_OR_WORD = /\d|[a-z]+/gi;
 // "!" after a word that is not a number ("thanks!"). After a number, in digits
 // or words, it is a factorial ("3!", "four!"), which goes to the API.
 // The lookbehind starts a match only at the start of a word, so a long run of
@@ -219,6 +220,19 @@ function toAnswer(value) {
 
 function wordValue(word) {
   return UNITS.get(word) ?? TEENS.get(word) ?? TENS.get(word) ?? SCALES.get(word);
+}
+
+function dropFinalQuestionMarks(text) {
+  // A "?" after the last number ends the question ("6 x 7? ta luv x",
+  // "2 + 2 = ?"). One before it may stand for a number ("2+?+3"), so it is
+  // kept, and the question goes to the API.
+  let end = 0;
+  for (const match of text.matchAll(DIGIT_OR_WORD)) {
+    if (/\d/.test(match[0]) || wordValue(match[0].toLowerCase()) !== undefined) {
+      end = match.index + match[0].length;
+    }
+  }
+  return text.slice(0, end) + text.slice(end).replaceAll('?', ' ');
 }
 
 function belowHundred(words) {
@@ -519,11 +533,11 @@ class MathOptimizer {
      */
     userInput = userInput.replace(QUESTION_START, '');
     userInput = userInput.replace(/[\u2212×÷]/g, (symbol) => TYPED_OPERATORS[symbol]);
-    // Question punctuation becomes a space rather than vanishing, so the digits
-    // either side stay apart ("2?3" is not 23). Every other symbol is left for
+    // Question punctuation becomes a space rather than vanishing, so the words
+    // either side stay apart ("thanks,mate"). Every other symbol is left for
     // the tokenizer, which sends the question to the API: "6 over 3%",
     // "[2+3]*4", "√9 plus 1" and "1 + 2x = 7" mean something else without it.
-    userInput = userInput.replace(QUESTION_PUNCTUATION, ' ');
+    userInput = dropFinalQuestionMarks(userInput.replace(QUESTION_PUNCTUATION, ' '));
     userInput = userInput.replace(EXCLAMATION, (match, word) =>
       (wordValue(word.toLowerCase()) === undefined ? `${word} ` : match));
     userInput = userInput.replace(/\s+/g, ' ').trim();
