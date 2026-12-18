@@ -232,7 +232,7 @@ function dropFinalQuestionMarks(text) {
       end = match.index + match[0].length;
     }
   }
-  return text.slice(0, end) + text.slice(end).replaceAll('?', ' ');
+  return text.slice(0, end) + text.slice(end).replaceAll('?', ' , ');
 }
 
 function belowHundred(words) {
@@ -503,22 +503,41 @@ function withoutEndPeriods(word) {
   return word.slice(0, end);
 }
 
+function endsInNumber(word) {
+  // "7", "(2+3)", "two" or "twenty-five"
+  if (/[\d)]/.test(word.at(-1))) return true;
+  let start = word.length;
+  while (start > 0 && /[a-z]/i.test(word[start - 1])) start--;
+  return wordValue(word.slice(start).toLowerCase()) !== undefined;
+}
+
+function isSignOff(words, bare) {
+  // A lone "x" right after a number may be algebra ("10 - 2 x"), so it is a
+  // kiss only after punctuation or another sign-off ("6 x 7? x", "thanks x")
+  if (bare.toLowerCase() === 'x') return words.length < 2 || !endsInNumber(words.at(-2));
+  return KISSES.test(bare) || SIGN_OFF_WORDS.has(bare.toLowerCase());
+}
+
 function removeSignOffs(text) {
-  // Drops sign-offs and periods from the end, a word at a time: "2 plus 2.
+  // Drops sign-offs, question punctuation (the "," words cleanInput leaves)
+  // and a sentence-ending period from the end, a word at a time: "2 plus 2.
   // thanks x" asks 2 plus 2. cleanInput leaves one space between words.
   const words = text.split(' ');
   while (words.length > 0) {
-    const last = withoutEndPeriods(words.at(-1));
-    words[words.length - 1] = last;
-    if (last === '' || KISSES.test(last) || SIGN_OFF_WORDS.has(last.toLowerCase())) {
+    const word = words.at(-1);
+    const bare = withoutEndPeriods(word);
+    if (word === ',' || word === '.' || (bare !== '' && isSignOff(words, bare))) {
       words.pop();
-    } else if (words.length > 1 && `${words.at(-2)} ${last}`.toLowerCase() === 'thank you') {
+    } else if (words.length > 1 && `${words.at(-2)} ${bare}`.toLowerCase() === 'thank you') {
       words.splice(-2);
     } else {
+      // One period ends the sentence. More may mark a repeating decimal
+      // ("0 + 0.999..." is 1), so they stay and the question goes to the API.
+      if (word.endsWith('.') && !word.endsWith('..')) words[words.length - 1] = word.slice(0, -1);
       break;
     }
   }
-  return words.join(' ');
+  return words.filter((word) => word !== ',').join(' ');
 }
 
 // ------------------------------------------------------------------- class
@@ -533,16 +552,17 @@ class MathOptimizer {
      */
     userInput = userInput.replace(QUESTION_START, '');
     userInput = userInput.replace(/[\u2212×÷]/g, (symbol) => TYPED_OPERATORS[symbol]);
-    // Question punctuation becomes a space rather than vanishing, so the words
-    // either side stay apart ("thanks,mate"). Every other symbol is left for
+    // Question punctuation becomes a "," word rather than vanishing, so the
+    // words either side stay apart, and removeSignOffs can tell a kiss after
+    // it ("6 x 7? x") from algebra ("10 - 2 x"). Every other symbol is left for
     // the tokenizer, which sends the question to the API: "6 over 3%",
     // "[2+3]*4", "√9 plus 1" and "1 + 2x = 7" mean something else without it.
-    userInput = dropFinalQuestionMarks(userInput.replace(QUESTION_PUNCTUATION, ' '));
+    userInput = dropFinalQuestionMarks(userInput.replace(QUESTION_PUNCTUATION, ' , '));
     userInput = userInput.replace(EXCLAMATION, (match, word) =>
       (wordValue(word.toLowerCase()) === undefined ? `${word} ` : match));
     userInput = userInput.replace(/\s+/g, ' ').trim();
     // Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
-    // Any other period stays, so "1..2" is still invalid rather than 1.2.
+    // Any other period stays, so "1..2" and "0.999..." go to the API.
     userInput = removeSignOffs(userInput);
     // An "=" at the end asks for the answer: "2 + 2 =" and "2+2=?"
     return userInput.replace(/ ?=$/, '');

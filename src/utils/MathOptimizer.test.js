@@ -71,8 +71,14 @@ describe('MathOptimizer decimals and number words', () => {
     ['(1+2)x3', 9],
     // Sign-offs at the end
     ["what's 6 x 7? ta luv x", 42],
-    ['2 plus 2 x', 4],
+    ['2 plus 2. x', 4],
+    ['two plus two. x', 4],
+    ['2 plus 2, x', 4],
+    ['6 x 7? x', 42],
+    ['2 plus 2 thanks x', 4],
     ['2 plus 2 xx', 4],
+    ['2 plus 2 thanks...', 4],
+    ['0 + 0.999.', 0.999],
     ['what is 10 over 4 please', 2.5],
     ['5 minus 3. cheers mate xoxo', 2],
     ['two plus two thank you', 4],
@@ -245,6 +251,9 @@ describe('MathOptimizer decimals and number words', () => {
       'one plus four!', '2 plus eleven!', 'FOUR! plus 1', // a factorial after a number word
       'twenty zero plus one', 'zero hundred plus one', 'one thousand zero plus one', // not numbers
       '2+?+3', '2 plus ? plus 3', '2 times ? minus 3', // a "?" may stand for a number
+      '0 + 0.999...', '0 + 0.999...?', '1 divided by 3 = 0.333...', '2 plus 2...', // may be a repeating decimal
+      // A lone "x" right after a number may be algebra, not a kiss
+      '10 - 2 x', '3 + 2 x', 'what is 6 x 7 x', '(2+3) x', 'two plus two x', 'one plus twenty-five x',
     ];
     for (const question of questions) expect(typeof optimizer.solveMath(question), question).toBe('string');
   });
