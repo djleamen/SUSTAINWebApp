@@ -2,7 +2,9 @@
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { isMathOptimization } = require('./sustain.js');
+const express = require('express');
+const router = require('./sustain.js');
+const { isMathOptimization } = router;
 
 describe('server math shortcut', () => {
   test('answers simple sums exactly', () => {
@@ -24,6 +26,44 @@ describe('server math shortcut', () => {
       'two plus two',
     ]) {
       expect(isMathOptimization(question), question).toBeNull();
+    }
+  });
+});
+
+describe('server message length', () => {
+  let server;
+  let url;
+
+  beforeAll(async () => {
+    const app = express();
+    app.use(express.json());
+    app.use('/api/sustain', router);
+    await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
+    url = `http://127.0.0.1:${server.address().port}/api/sustain`;
+  });
+
+  afterAll(() => new Promise((resolve) => { server.close(resolve); }));
+
+  const ask = (userInput) => fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userInput }),
+  });
+
+  test('refuses a message over 1000 characters instead of cutting it short', async () => {
+    // Cut at 1000 characters, this sum would lose its end and get a wrong answer
+    for (const question of [`${'1 plus '.repeat(300)}1`, `${'0'.repeat(996)}2 + 2`]) {
+      const response = await ask(question);
+      expect(response.status, question.slice(-20)).toBe(400);
+      expect((await response.json()).error).toMatch(/at most 1000 characters/);
+    }
+  });
+
+  test('takes 1000 characters, not counting spaces around the message', async () => {
+    for (const question of [`${'0'.repeat(995)}2 + 2`, `${' '.repeat(2000)}2 + 2${' '.repeat(2000)}`]) {
+      const response = await ask(question);
+      expect(response.status).toBe(200);
+      expect((await response.json()).responseText).toBe('Math detected! Result: 4');
     }
   });
 });

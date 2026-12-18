@@ -66,7 +66,9 @@ const MATH_PATTERN = new RegExp(
 
 const QUESTION_START = /^(what is|what['\u2019]s|whats|please|can you|please tell me)\s*/i;
 // ×, ÷ and the minus sign (−), as typed on phones or pasted, read as * / -
-const TYPED_OPERATORS = { '\u2212': '-', '×': '*', '÷': '/' };
+// A typed minus sign is always a minus, never a hyphen, so it gets a space before
+// it: "twenty−five" is 20 - 5, and "2^−1" stays 2^ -1
+const TYPED_OPERATORS = { '\u2212': ' -', '×': '*', '÷': '/' };
 // "?" anywhere; a comma before a space or the end ("1,000" and "1,5" are
 // left for the API); "!" after a word ("3!" is a factorial)
 const QUESTION_PUNCTUATION = /\?|,(?=\s|$)|(?<=[a-z])!/gi;
@@ -525,8 +527,9 @@ class MathOptimizer {
   }
 
   recognizeMath(userInput) {
-    // Whether the input looks like a sum at all; solveMath decides if it is one
-    return MATH_PATTERN.test(userInput);
+    // Whether the input looks like a sum at all; solveMath decides if it is one.
+    // It reads the cleaned input, as solveMath does, so "6×7" counts.
+    return MATH_PATTERN.test(this.cleanInput(userInput));
   }
 
   solveMath(userInput) {
@@ -539,7 +542,7 @@ class MathOptimizer {
      */
     userInput = this.cleanInput(userInput);
     // What a sign-off leaves must still be a sum: "what's 6 x thanks" is not 6
-    if (!this.recognizeMath(userInput)) {
+    if (!MATH_PATTERN.test(userInput)) {
       return 'Error: Not a math expression';
     }
     try {

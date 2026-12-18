@@ -52,6 +52,9 @@ fs.readFile(phrasesFilePath, 'utf8', (err, data) => {
 // Constants for CO₂ calculation
 const ENERGY_PER_TOKEN = 0.000002; // kWh per token
 const CO2_PER_KWH = 0.4; // kg CO₂ per kWh
+// The longest message the route takes, after trimming; a longer one is
+// refused rather than cut short, which would change the question
+const MAX_INPUT_LENGTH = 1000;
 
 // Cap on response length, configurable via environment.
 // 50 was too tight and truncated replies mid-sentence (SUSTAIN#24).
@@ -203,7 +206,13 @@ router.post('/', async (req, res) => {
     }
 
     // Sanitize input to prevent injection attacks
-    const sanitizedInput = userInput.trim().substring(0, 1000);
+    const sanitizedInput = userInput.trim();
+    if (sanitizedInput.length > MAX_INPUT_LENGTH) {
+      return res.status(400).json({
+        error: `Invalid input: userInput must be at most ${MAX_INPUT_LENGTH} characters`,
+        percentageSaved: 0
+      });
+    }
 
     // Validate model if provided
     const allowedModels = ['gpt-3.5-turbo', 'gpt-4o'];

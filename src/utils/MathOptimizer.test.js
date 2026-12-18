@@ -204,8 +204,18 @@ describe('MathOptimizer decimals and number words', () => {
       ["what's 2 plus 2, thanks!", 4],
       ['What\u2019s 2+2?', 4], // a phone's curly apostrophe
       ['6 over 3, thanks', 2],
+      ['twenty\u2212five plus one', 16], // the minus sign is not a hyphen
+      ['6×7', 42],
+      ['2^\u22121', 0.5],
+      ['6×\u22122', -12],
+      ['5\u2212\u22123', 8],
     ];
-    for (const [question, answer] of cases) expect(optimizer.solveMath(question), question).toBe(answer);
+    for (const [question, answer] of cases) {
+      // The app asks recognizeMath first, so it has to see these as sums too
+      expect(optimizer.recognizeMath(question), question).toBe(true);
+      expect(optimizer.solveMath(question), question).toBe(answer);
+    }
+    expect(optimizer.solveMath('twenty-five plus one')).toBe(26); // a hyphen still joins number words
   });
 
   test('leaves symbols it does not know to the API', () => {

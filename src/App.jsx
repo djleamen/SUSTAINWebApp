@@ -19,6 +19,9 @@ import { log, logError } from './utils/logger';
 import MathOptimizer from './utils/MathOptimizer';
 import { chatFilename, downloadText, formatChatTranscript, hasConversation } from './utils/chatExport';
 
+// The longest message the server takes (MAX_INPUT_LENGTH in server/routes/sustain.js)
+const MAX_MESSAGE_LENGTH = 1000;
+
 const App = () => {
   /**
    * Main App component for SUSTAIN Web Application.
@@ -106,6 +109,15 @@ const App = () => {
       }
     }
   
+    // Say so instead of sending a message the server would refuse
+    if (userInput.trim().length > MAX_MESSAGE_LENGTH) {
+      setMessages(prevMessages => [
+        ...prevMessages,
+        { sender: 'SUSTAIN', text: `That message is too long: SUSTAIN takes up to ${MAX_MESSAGE_LENGTH} characters.`, percentageSaved: 0 }
+      ]);
+      return;
+    }
+
     try {
       const response = await fetch(`${API_BASE_URL}/api/sustain`, { 
         method: "POST",
