@@ -42,7 +42,7 @@ describe('server message length', () => {
     app.use(express.json());
     app.use('/api/sustain', router);
     await new Promise((resolve) => { server = app.listen(0, HOST, resolve); });
-    url = `http://${HOST}:${server.address().port}/api/sustain`;
+    url = `http://${HOST}:${server.address().port}/api/sustain`; // DevSkim: ignore DS137138
   });
 
   afterAll(() => new Promise((resolve) => { server.close(resolve); }));
