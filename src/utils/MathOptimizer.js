@@ -29,7 +29,6 @@ const SIGN_OFF_WORDS = new Set([
   'thanks', 'thx', 'ty', 'ta', 'cheers', 'please', 'pls', 'plz', 'luv', 'love', 'mate', 'hun', 'babe'
 ]);
 const KISSES = /^(?:x+|(?:xo)+x?)$/i;
-const THANK_YOU = /(?:^| )thank you$/i;
 
 // An "x" right after a number or ")" and right before one; cleanInput leaves
 // at most one space between words. See timesX for the hex case.
@@ -154,13 +153,28 @@ function timesX(match, before, space, offset, text) {
   return `${before}${space}*`;
 }
 
-function removeSignOff(text) {
-  // Takes one sign-off off the end; cleanInput leaves one space between words
-  if (THANK_YOU.test(text)) return text.replace(THANK_YOU, '');
-  const lastSpace = text.lastIndexOf(' ');
-  const word = text.slice(lastSpace + 1);
-  const isSignOff = KISSES.test(word) || SIGN_OFF_WORDS.has(word.toLowerCase());
-  return isSignOff ? text.slice(0, Math.max(lastSpace, 0)) : text;
+function withoutEndPeriods(word) {
+  let end = word.length;
+  while (end > 0 && word[end - 1] === '.') end--;
+  return word.slice(0, end);
+}
+
+function removeSignOffs(text) {
+  // Drops sign-offs and periods from the end, a word at a time: "2 plus 2.
+  // thanks x" asks 2 plus 2. cleanInput leaves one space between words.
+  const words = text.split(' ');
+  while (words.length > 0) {
+    const last = withoutEndPeriods(words.at(-1));
+    words[words.length - 1] = last;
+    if (last === '' || KISSES.test(last) || SIGN_OFF_WORDS.has(last.toLowerCase())) {
+      words.pop();
+    } else if (words.length > 1 && `${words.at(-2)} ${last}`.toLowerCase() === 'thank you') {
+      words.splice(-2);
+    } else {
+      break;
+    }
+  }
+  return words.join(' ');
 }
 
 function hasBalancedParentheses(expression) {
@@ -202,12 +216,7 @@ class MathOptimizer {
       userInput = userInput.replace(/\s+/g, ' ').trim();
       // Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
       // Any other period stays, so "1..2" is still invalid rather than 1.2.
-      let previous;
-      do {
-        previous = userInput;
-        userInput = removeSignOff(userInput.replace(/\.$/, '')).trim();
-      } while (userInput !== previous);
-      return userInput;
+      return removeSignOffs(userInput);
     }
   
   recognizeMath(userInput) {
