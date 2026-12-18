@@ -193,6 +193,31 @@ describe('MathOptimizer decimals and number words', () => {
     expect(optimizer.solveMath(`0.${'0'.repeat(990)}5 times 2 times 10 to the power of 990`)).toBe(1);
   });
 
+  test('reads typed operators and question punctuation', () => {
+    const cases = [
+      ['\u22126 over 3', -2], // a minus sign, not a hyphen
+      ['6×7 over 2', 21],
+      ['6 ÷ 3', 2],
+      ['10 \u2212 4 × 2', 2],
+      ['2+2=', 4],
+      ['2 + 2 = ?', 4],
+      ["what's 2 plus 2, thanks!", 4],
+      ['What\u2019s 2+2?', 4], // a phone's curly apostrophe
+      ['6 over 3, thanks', 2],
+    ];
+    for (const [question, answer] of cases) expect(optimizer.solveMath(question), question).toBe(answer);
+  });
+
+  test('leaves symbols it does not know to the API', () => {
+    // These used to be deleted, which changed the question: "6×7 over 2" was
+    // 67 over 2, "[2+3]*4" was 14 and "1 + 2x = 7" was 15
+    const questions = [
+      '6 over 3%', '1 + 2x = 7', '2 plus 2 = 5', '[2+3]*4', '{2+3}*4', '√9 plus 1', '2² plus 1',
+      '1,000 plus 1', '1,5 plus 1', '3! plus 1', '2 plus 2!', '$5 plus 3', '5–3', '2?3', '"2+2"',
+    ];
+    for (const question of questions) expect(typeof optimizer.solveMath(question), question).toBe('string');
+  });
+
   test('keeps the working small, so each step stays quick', () => {
     // (2/3)^7000 is about 18,000 bits; a double never needs more than about 1,100
     expect(optimizer.solveMath(`(2/3)^7000${'*1'.repeat(90)}`)).toBe('Error: Result is too large to show exactly');

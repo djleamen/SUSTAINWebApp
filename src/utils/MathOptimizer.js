@@ -64,6 +64,13 @@ const MATH_PATTERN = new RegExp(
   'i'
 );
 
+const QUESTION_START = /^(what is|what['\u2019]s|whats|please|can you|please tell me)\s*/i;
+// ×, ÷ and the minus sign (−), as typed on phones or pasted, read as * / -
+const TYPED_OPERATORS = { '\u2212': '-', '×': '*', '÷': '/' };
+// "?" anywhere; a comma before a space or the end ("1,000" and "1,5" are
+// left for the API); "!" after a word ("3!" is a factorial)
+const QUESTION_PUNCTUATION = /\?|,(?=\s|$)|(?<=[a-z])!/gi;
+
 // Limits that keep a long or huge question from tying up the page; past them
 // the question goes to the API.
 const MAX_TOKENS = 200;
@@ -502,12 +509,19 @@ class MathOptimizer {
      * @param {string} userInput - The raw user input string.
      * @returns {string} The cleaned user input string.
      */
-    userInput = userInput.replace(/^(what is|what's|whats|please|can you|please tell me)\s*/i, '');
-    userInput = userInput.replace(/[^\w\s+\-*/^().]/g, '');
+    userInput = userInput.replace(QUESTION_START, '');
+    userInput = userInput.replace(/[\u2212×÷]/g, (symbol) => TYPED_OPERATORS[symbol]);
+    // Question punctuation becomes a space rather than vanishing, so the digits
+    // either side stay apart ("2?3" is not 23). Every other symbol is left for
+    // the tokenizer, which sends the question to the API: "6 over 3%",
+    // "[2+3]*4", "√9 plus 1" and "1 + 2x = 7" mean something else without it.
+    userInput = userInput.replace(QUESTION_PUNCTUATION, ' ');
     userInput = userInput.replace(/\s+/g, ' ').trim();
     // Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
     // Any other period stays, so "1..2" is still invalid rather than 1.2.
-    return removeSignOffs(userInput);
+    userInput = removeSignOffs(userInput);
+    // An "=" at the end asks for the answer: "2 + 2 =" and "2+2=?"
+    return userInput.replace(/ ?=$/, '');
   }
 
   recognizeMath(userInput) {
