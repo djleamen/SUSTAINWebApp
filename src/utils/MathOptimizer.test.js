@@ -79,7 +79,22 @@ describe('MathOptimizer decimals and number words', () => {
     ['2 plus -3', -1],
     ['2 + .5', 2.5],
     ['2 times (3)', 6],
-    ['(2) times 3', 6]
+    ['(2) times 3', 6],
+    // A hyphen that doesn't join one number is a minus sign
+    ['two-1', 1],
+    ['1-two', -1],
+    ['five-2', 3],
+    ['ten-two', 8],
+    ['two-(three)', -1],
+    ['twenty-five-5', 20],
+    // A minus sign after a spaced x
+    ['ten x -10', -100],
+    ['ten x -two', -20],
+    ['(2) x -2.5', -5],
+    ['(ten)x-1', -10],
+    ['(two)x-two', -4],
+    ['two-ten-seven', -15],
+    ['twenty-five-two', 23]
   ])('recognizes and solves %j', (input, expected) => {
     expect(optimizer.recognizeMath(input)).toBe(true);
     expect(optimizer.solveMath(input)).toBe(expected);
@@ -96,7 +111,9 @@ describe('MathOptimizer decimals and number words', () => {
     '3 to the power of 40', // past 2^53, so only approximate
     '1..2 plus 3', // was read as 1.2 + 3
     'box plus 2',
-    "what's the point plus 2"
+    "what's the point plus 2",
+    '2x-3',
+    '2x -3'
   ])('leaves %j to the API instead of answering it', (input) => {
     const result = optimizer.solveMath(input);
     expect(typeof result).toBe('string');

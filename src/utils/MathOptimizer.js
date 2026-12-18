@@ -32,7 +32,7 @@ const KISSES = /^(?:x+|(?:xo)+x?)$/i;
 
 // An "x" right after a number or ")" and right before one; cleanInput leaves
 // at most one space between words. See timesX for the hex case.
-const TIMES_X = /([\d)])( ?)x(?= ?[\d(.])/gi;
+const TIMES_X = /([\d)])( ?)x( ?)(?=-?[\d(.])/gi;
 
 // A character, an operator, then another character. One character on each side
 // finds the same inputs as a whole word would, without the backtracking. The
@@ -62,6 +62,37 @@ function isNumberWord(token) {
     wordValue(part) !== undefined || part === 'point' ||
     (part === 'and' && i < parts.length - 1 && parts.slice(0, i).some((p) => SCALES.has(p)))
   );
+}
+
+// The most words one hyphenated number is looked for in, once the whole word
+// is not a number: bounds the work on a long chain like "two-two-two-...".
+const MAX_HYPHENATED_WORDS = 12;
+
+function splitNumberChain(part) {
+  // "two-ten-seven" is 2 - 10 - 7 and "twenty-five-two" is 25 - 2: the longest
+  // number at the start, then the rest. "x-two" is "x", "-", "two".
+  const words = part.split('-');
+  const lower = words.map((w) => w.toLowerCase());
+  if (!lower.some((w) => wordValue(w) !== undefined)) return [part];
+  if (wordsToNumber(lower) !== null) return [part];
+  const pieces = [];
+  let i = 0;
+  while (i < words.length) {
+    let j = Math.min(words.length, i + MAX_HYPHENATED_WORDS);
+    while (j > i + 1 && wordsToNumber(lower.slice(i, j)) === null) j--;
+    if (pieces.length > 0) pieces.push('-');
+    pieces.push(words.slice(i, j).join('-'));
+    i = j;
+  }
+  return pieces;
+}
+
+function splitHyphens(token) {
+  // A hyphen next to a digit, a bracket or the end of a word is a minus sign:
+  // "two-1", "1-two", "-two". Between two words it joins a number
+  // ("twenty-five", "one-hundred-and-five") or, when they don't make one,
+  // is a minus sign too: see splitNumberChain.
+  return token.split(/((?<![a-z])-|-(?![a-z]))/i).filter(Boolean).flatMap(splitNumberChain);
 }
 
 function belowHundred(words) {
@@ -145,12 +176,16 @@ function removeFloatNoise(result, expression) {
   return Math.abs(rounded - result) <= ulp ? rounded : result;
 }
 
-function timesX(match, before, space, offset, text) {
+function timesX(match, before, space, after, offset, text) {
   // "x" multiplies only between two numbers ("3x4", "3 x 4", "(1+2) x 3"): not
-  // in "2x + 3", which is algebra, nor after a lone 0, as in the hex number "0x10".
+  // in "2x + 3" or "2x-3", which are algebra, nor after a lone 0, as in the hex
+  // number "0x10". A minus sign may follow a spaced x or one after a bracket:
+  // "10 x -2", "(2)x-3".
+  const negative = text[offset + match.length] === '-';
+  if (negative && !(space && after) && before !== ')') return match;
   const partOfNumber = offset > 0 && /[\w.]/.test(text[offset - 1]);
   if (before === '0' && space === '' && !partOfNumber) return match;
-  return `${before}${space}*`;
+  return `${before}${space}*${after}`;
 }
 
 function withoutEndPeriods(word) {
@@ -237,21 +272,18 @@ class MathOptimizer {
        * @returns {string} The user input string with numeric values.
        */
       // Parentheses and operators are tokens of their own, so "two+two" and
-      // "(two plus three)" still convert; a hyphen stays inside the word.
-      const tokens = userInput.split(/(\*\*|[()+*/^])|\s+/).filter(Boolean).flatMap((token) =>
-        // A leading minus sign is not part of the word: "-two" -> "-", "two"
-        token.length > 1 && token[0] === '-' && isNumberWord(token.slice(1))
-          ? ['-', token.slice(1)]
-          : [token]
-      );
+      // "(two plus three)" still convert; see splitHyphens for "-".
+      // Spaces are tokens too, and are kept, so "-two" stays "-2" rather than "- 2".
+      const tokens = userInput.split(/(\*\*|[()+*/^]|\s+)/).filter(Boolean).flatMap(splitHyphens);
+      const isSpace = (token) => token.trim() === '';
       const result = [];
       let run = [];
       const flush = () => {
         const trailing = [];
-        while (run.length > 0 && run.at(-1).toLowerCase() === 'and') {
+        while (run.length > 0 && (isSpace(run.at(-1)) || run.at(-1).toLowerCase() === 'and')) {
           trailing.unshift(run.pop());
         }
-        const words = run.join(' ').toLowerCase().replaceAll('-', ' ').split(' ').filter(Boolean);
+        const words = run.join(' ').toLowerCase().replaceAll('-', ' ').split(/\s+/).filter(Boolean);
         // A lone "point" is not a number: "what's the point" is not math
         const value = words.some((w) => w !== 'point') ? wordsToNumber(words) : null;
         if (value === null) {
@@ -263,6 +295,10 @@ class MathOptimizer {
         run = [];
       };
       for (const token of tokens) {
+        if (isSpace(token)) {
+          (run.length > 0 ? run : result).push(token);
+          continue;
+        }
         const continuesNumber = token.toLowerCase() === 'and' &&
           run.some((t) => t.toLowerCase().split('-').some((p) => SCALES.has(p)));
         if (isNumberWord(token) || continuesNumber) {
@@ -273,7 +309,7 @@ class MathOptimizer {
         }
       }
       flush();
-      return result.join(' ');
+      return result.join('');
     }
   
     convertOps(userInput) {
