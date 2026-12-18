@@ -69,9 +69,12 @@ const QUESTION_START = /^(what is|what['\u2019]s|whats|please|can you|please tel
 // A typed minus sign is always a minus, never a hyphen, so it gets a space before
 // it: "twenty−five" is 20 - 5, and "2^−1" stays 2^ -1
 const TYPED_OPERATORS = { '\u2212': ' -', '×': '*', '÷': '/' };
-// "?" anywhere; a comma before a space or the end ("1,000" and "1,5" are
-// left for the API); "!" after a word ("3!" is a factorial)
-const QUESTION_PUNCTUATION = /\?|,(?=\s|$)|(?<=[a-z])!/gi;
+// "?" anywhere, and a comma before a space or the end ("1,000" and "1,5" are
+// left for the API)
+const QUESTION_PUNCTUATION = /\?|,(?=\s|$)/g;
+// "!" after a word that is not a number ("thanks!"). After a number, in digits
+// or words, it is a factorial ("3!", "four!"), which goes to the API.
+const EXCLAMATION = /([a-z]+)!/gi;
 
 // Limits that keep a long or huge question from tying up the page; past them
 // the question goes to the API.
@@ -518,6 +521,8 @@ class MathOptimizer {
     // the tokenizer, which sends the question to the API: "6 over 3%",
     // "[2+3]*4", "√9 plus 1" and "1 + 2x = 7" mean something else without it.
     userInput = userInput.replace(QUESTION_PUNCTUATION, ' ');
+    userInput = userInput.replace(EXCLAMATION, (match, word) =>
+      (wordValue(word.toLowerCase()) === undefined ? `${word} ` : match));
     userInput = userInput.replace(/\s+/g, ' ').trim();
     // Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
     // Any other period stays, so "1..2" is still invalid rather than 1.2.

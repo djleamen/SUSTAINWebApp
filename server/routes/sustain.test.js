@@ -30,6 +30,9 @@ describe('server math shortcut', () => {
   });
 });
 
+// The tests start the route on this machine only
+const HOST = '127.0.0.1'; // DevSkim: ignore DS162092
+
 describe('server message length', () => {
   let server;
   let url;
@@ -38,8 +41,8 @@ describe('server message length', () => {
     const app = express();
     app.use(express.json());
     app.use('/api/sustain', router);
-    await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
-    url = `http://127.0.0.1:${server.address().port}/api/sustain`;
+    await new Promise((resolve) => { server = app.listen(0, HOST, resolve); });
+    url = `http://${HOST}:${server.address().port}/api/sustain`;
   });
 
   afterAll(() => new Promise((resolve) => { server.close(resolve); }));

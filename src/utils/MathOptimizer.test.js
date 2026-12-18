@@ -224,6 +224,7 @@ describe('MathOptimizer decimals and number words', () => {
     const questions = [
       '6 over 3%', '1 + 2x = 7', '2 plus 2 = 5', '[2+3]*4', '{2+3}*4', '√9 plus 1', '2² plus 1',
       '1,000 plus 1', '1,5 plus 1', '3! plus 1', '2 plus 2!', '$5 plus 3', '5–3', '2?3', '"2+2"',
+      'one plus four!', '2 plus eleven!', 'FOUR! plus 1', // a factorial after a number word
     ];
     for (const question of questions) expect(typeof optimizer.solveMath(question), question).toBe('string');
   });
