@@ -74,7 +74,9 @@ const TYPED_OPERATORS = { '\u2212': ' -', '×': '*', '÷': '/' };
 const QUESTION_PUNCTUATION = /\?|,(?=\s|$)/g;
 // "!" after a word that is not a number ("thanks!"). After a number, in digits
 // or words, it is a factorial ("3!", "four!"), which goes to the API.
-const EXCLAMATION = /([a-z]+)!/gi;
+// The lookbehind starts a match only at the start of a word, so a long run of
+// letters is read once rather than once per letter
+const EXCLAMATION = /(?<![a-z])([a-z]+)!/gi;
 
 // Limits that keep a long or huge question from tying up the page; past them
 // the question goes to the API.
@@ -268,6 +270,7 @@ function wordsToNumber(words) {
   if (words.some((w, i) => w === 'and' && !isAndAfterScale(w, i))) return null;
   words = words.filter((w) => w !== 'and');
   if (words.length === 1) return String(wordValue(words[0]) ?? '') || null; // "thousand" too
+  if (words.includes('zero')) return null; // "twenty zero" and "zero hundred" are not numbers
   let total = 0;
   for (const scale of LARGE_SCALES) {
     const i = words.indexOf(scale);

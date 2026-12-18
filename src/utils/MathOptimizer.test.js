@@ -193,6 +193,20 @@ describe('MathOptimizer decimals and number words', () => {
     expect(optimizer.solveMath(`0.${'0'.repeat(990)}5 times 2 times 10 to the power of 990`)).toBe(1);
   });
 
+  test('reads a long run of letters quickly', () => {
+    // Cleaning runs on every message, before the app checks its length
+    const start = performance.now();
+    expect(optimizer.recognizeMath(`${'a'.repeat(200000)} 2 plus 2`)).toBe(true);
+    expect(optimizer.solveMath(`${'a'.repeat(200000)}!`)).toMatch(/^Error/);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  test('reads zero only on its own or after "point"', () => {
+    expect(optimizer.solveMath('zero plus one')).toBe(1);
+    expect(optimizer.solveMath('zero point five plus one')).toBe(1.5);
+    expect(optimizer.solveMath('one point zero five plus one')).toBe(2.05);
+  });
+
   test('reads typed operators and question punctuation', () => {
     const cases = [
       ['\u22126 over 3', -2], // a minus sign, not a hyphen
@@ -225,6 +239,7 @@ describe('MathOptimizer decimals and number words', () => {
       '6 over 3%', '1 + 2x = 7', '2 plus 2 = 5', '[2+3]*4', '{2+3}*4', '√9 plus 1', '2² plus 1',
       '1,000 plus 1', '1,5 plus 1', '3! plus 1', '2 plus 2!', '$5 plus 3', '5–3', '2?3', '"2+2"',
       'one plus four!', '2 plus eleven!', 'FOUR! plus 1', // a factorial after a number word
+      'twenty zero plus one', 'zero hundred plus one', 'one thousand zero plus one', // not numbers
     ];
     for (const question of questions) expect(typeof optimizer.solveMath(question), question).toBe('string');
   });
