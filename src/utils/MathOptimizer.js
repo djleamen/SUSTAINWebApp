@@ -25,8 +25,11 @@ const SCALES = new Map(Object.entries({
 const LARGE_SCALES = ['billion', 'million', 'thousand'];
 
 // Sign-offs at the end of a message: "what's 6 x 7? ta luv x" asks 6 x 7.
-// cleanInput leaves at most one space between words.
-const SIGN_OFF = /(?:^| )(?:x+|(?:xo)+x?|thanks|thank you|thx|ty|ta|cheers|please|pls|plz|luv|love|mate|hun|babe)$/i;
+const SIGN_OFF_WORDS = new Set([
+  'thanks', 'thx', 'ty', 'ta', 'cheers', 'please', 'pls', 'plz', 'luv', 'love', 'mate', 'hun', 'babe'
+]);
+const KISSES = /^(?:x+|(?:xo)+x?)$/i;
+const THANK_YOU = /(?:^| )thank you$/i;
 
 // An "x" right after a number or ")" and right before one; cleanInput leaves
 // at most one space between words. See timesX for the hex case.
@@ -151,6 +154,15 @@ function timesX(match, before, space, offset, text) {
   return `${before}${space}*`;
 }
 
+function removeSignOff(text) {
+  // Takes one sign-off off the end; cleanInput leaves one space between words
+  if (THANK_YOU.test(text)) return text.replace(THANK_YOU, '');
+  const lastSpace = text.lastIndexOf(' ');
+  const word = text.slice(lastSpace + 1);
+  const isSignOff = KISSES.test(word) || SIGN_OFF_WORDS.has(word.toLowerCase());
+  return isSignOff ? text.slice(0, Math.max(lastSpace, 0)) : text;
+}
+
 function hasBalancedParentheses(expression) {
   let depth = 0;
   for (const char of expression) {
@@ -193,7 +205,7 @@ class MathOptimizer {
       let previous;
       do {
         previous = userInput;
-        userInput = userInput.replace(/\.$/, '').replace(SIGN_OFF, '').trim();
+        userInput = removeSignOff(userInput.replace(/\.$/, '')).trim();
       } while (userInput !== previous);
       return userInput;
     }
