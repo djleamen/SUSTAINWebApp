@@ -39,6 +39,10 @@ describe('MathOptimizer decimals and number words', () => {
     expect(optimizer.solveMath('what is 2.5 plus 2.5')).toBe(5);
     expect(optimizer.solveMath('2 plus 2.')).toBe(4);
     expect(optimizer.solveMath('0.1 plus 0.2')).toBe(0.3);
+    expect(optimizer.solveMath('1.1 times 1.1')).toBe(1.21);
+    // Only floating-point noise is rounded off, not real digits
+    expect(optimizer.solveMath('100000000000000.5 plus 0')).toBe(100000000000000.5);
+    expect(optimizer.solveMath('123456789012345.5 plus 0')).toBe(123456789012345.5);
   });
 
   test.each([
@@ -54,7 +58,20 @@ describe('MathOptimizer decimals and number words', () => {
     ['one million five thousand plus one', 1005001],
     ['three point five times two', 7],
     ['ten minus -two', 12],
-    ['007 plus 3', 10]
+    ['007 plus 3', 10],
+    // Number words next to symbols and parentheses
+    ['two+two', 4],
+    ['five+two', 7],
+    ['(two plus three) times four', 20],
+    ['two * (three plus four)', 14],
+    ['(1+2)x3', 9],
+    // Sign-offs at the end
+    ["what's 6 x 7? ta luv x", 42],
+    ['2 plus 2 x', 4],
+    ['2 plus 2 xx', 4],
+    ['what is 10 over 4 please', 2.5],
+    ['5 minus 3. cheers mate xoxo', 2],
+    ['two plus two thank you', 4]
   ])('recognizes and solves %j', (input, expected) => {
     expect(optimizer.recognizeMath(input)).toBe(true);
     expect(optimizer.solveMath(input)).toBe(expected);
@@ -69,12 +86,29 @@ describe('MathOptimizer decimals and number words', () => {
     '2x + 3', // algebra, not 2 * 3
     '0x10 plus 1', // hex
     '3 to the power of 40', // past 2^53, so only approximate
+    '1..2 plus 3', // was read as 1.2 + 3
     'box plus 2',
     "what's the point plus 2"
   ])('leaves %j to the API instead of answering it', (input) => {
     const result = optimizer.solveMath(input);
     expect(typeof result).toBe('string');
     expect(result.startsWith('Error')).toBe(true);
+  });
+
+  test('keeps "**" together next to numbers', () => {
+    expect(optimizer.recognizeMath('2**3')).toBe(true);
+    expect(optimizer.solveMath('2**3')).toBe(8);
+  });
+
+  test('leaves whole numbers exact', () => {
+    // 4889859787328992 is below 2^53, so exact; it must not lose its last digit
+    expect(optimizer.solveMath('10304333818 times 474544')).toBe(4889859787328992);
+  });
+
+  test('does not answer what is left after a sign-off if it is not a sum', () => {
+    for (const input of ["what's 6 x thanks", '6 x x', '2 times x', 'love you 3000 x x', 'thanks luv x']) {
+      expect(typeof optimizer.solveMath(input)).toBe('string');
+    }
   });
 
   test('does not see an x inside a word as multiplication', () => {

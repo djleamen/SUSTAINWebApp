@@ -24,6 +24,10 @@ const SCALES = new Map(Object.entries({
 // A number splits into groups at these, largest first
 const LARGE_SCALES = ['billion', 'million', 'thousand'];
 
+// Sign-offs at the end of a message: "what's 6 x 7? ta luv x" asks 6 x 7.
+// cleanInput leaves at most one space between words.
+const SIGN_OFF = /(?:^| )(?:x+|(?:xo)+x?|thanks|thank you|thx|ty|ta|cheers|please|pls|plz|luv|love|mate|hun|babe)$/i;
+
 // "x" multiplies only between two numbers ("3x4", "3 x 4", "(1+2) x 3"): not
 // in "2x + 3", which is algebra, nor after a lone 0, as in the hex number "0x10".
 // cleanInput leaves at most one space between words.
@@ -34,7 +38,7 @@ const TIMES_X = /x(?<=[\d)] ?x)(?<!(?<![\w.])0x)(?= ?[\d(.])/gi;
 // "x" counts only outside a word: "3 x 4" and "3x4", but not the x in "box".
 const MATH_PATTERN = new RegExp(
   String.raw`\w[ \t]{0,10}` +
-  String.raw`(?:[+\-*/^]|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b` +
+  String.raw`(?:\*\*|[+\-*/^]|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b` +
   String.raw`|\bto\s+the\s+power\s+of\b|(?<![a-z])x(?![a-z]))` +
   String.raw`[ \t]{0,10}\w`,
   'i'
@@ -118,6 +122,14 @@ function wordsToNumber(words) {
   return rest === null ? null : total + rest;
 }
 
+function removeFloatNoise(result) {
+  // 0.1 + 0.2 shows as 0.3, not 0.30000000000000004. Only a difference of a
+  // few units in the last place is noise: 100000000000000.5 stays as it is.
+  if (Number.isInteger(result)) return result;
+  const rounded = Number(result.toPrecision(15));
+  return Math.abs(rounded - result) <= Math.abs(result) * Number.EPSILON * 4 ? rounded : result;
+}
+
 function hasBalancedParentheses(expression) {
   let depth = 0;
   for (const char of expression) {
@@ -154,9 +166,14 @@ class MathOptimizer {
        */
       userInput = userInput.replace(/^(what is|what's|whats|please|can you|please tell me)\s*/i, '');
       userInput = userInput.replace(/[^\w\s+\-*/^().]/g, '');
-      // Keep decimal points ("1.5"), drop sentence-ending ones ("2 plus 2.")
-      userInput = userInput.replace(/\.(?!\d)/g, '');
       userInput = userInput.replace(/\s+/g, ' ').trim();
+      // Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
+      // Any other period stays, so "1..2" is still invalid rather than 1.2.
+      let previous;
+      do {
+        previous = userInput;
+        userInput = userInput.replace(/\.$/, '').replace(SIGN_OFF, '').trim();
+      } while (userInput !== previous);
       return userInput;
     }
   
@@ -177,7 +194,9 @@ class MathOptimizer {
        * @param {string} userInput - The user input string with word-based numbers.
        * @returns {string} The user input string with numeric values.
        */
-      const tokens = userInput.split(' ').flatMap((token) =>
+      // Parentheses and operators are tokens of their own, so "two+two" and
+      // "(two plus three)" still convert; a hyphen stays inside the word.
+      const tokens = userInput.split(/(\*\*|[()+*/^])|\s+/).filter(Boolean).flatMap((token) =>
         // A leading minus sign is not part of the word: "-two" -> "-", "two"
         token.length > 1 && token[0] === '-' && isNumberWord(token.slice(1))
           ? ['-', token.slice(1)]
@@ -243,6 +262,10 @@ class MathOptimizer {
        * @returns {number|string} The result of the computation or an error message.
        */
       userInput = this.cleanInput(userInput);
+      // What a sign-off leaves must still be a sum: "what's 6 x thanks" is not 6
+      if (!this.recognizeMath(userInput)) {
+        return 'Error: Not a math expression';
+      }
       userInput = this.convertWordsToNumbers(userInput);
       userInput = this.convertOps(userInput);
   
@@ -314,8 +337,7 @@ class MathOptimizer {
           throw new RangeError("Result is too large to show exactly");
         }
 
-        // Round off floating-point noise: 0.1 + 0.2 shows as 0.3, not 0.30000000000000004
-        return Number.isInteger(result) ? result : Number(result.toPrecision(15));
+        return removeFloatNoise(result);
       } catch (evaluationError) {
         // Re-throw with a more specific error message
         throw new Error(`Invalid mathematical expression: ${evaluationError.message}`, { cause: evaluationError });
