@@ -67,7 +67,11 @@ const MATH_PATTERN = new RegExp(
 // Limits that keep a long or huge question from tying up the page; past them
 // the question goes to the API.
 const MAX_TOKENS = 200;
-const MAX_BITS = 20000; // about 6,000 digits in a numerator or denominator
+const MAX_DIGITS = 1000; // the longest number written in digits, as in the Python app
+// An answer is shown as a double, which runs from about 2^-1074 to 2^1024, so
+// 4096 bits leaves room for working. Each step reduces its fraction, and that
+// costs time in proportion to the square of this limit.
+const MAX_BITS = 4096;
 const MAX_NUMBER_WORDS = 40; // the most words one number is looked for in
 
 const DECIMAL = /(?:\d+(?:\.\d+)?|\.\d+)/y;
@@ -357,6 +361,8 @@ function tokenize(text) {
       if (number[0] === '0' && /x/i.test(text[DECIMAL.lastIndex] ?? '')) {
         throw new SyntaxError('Hex number');
       }
+      // Checked before the digits become a BigInt, which takes time to reduce
+      if (number[0].length > MAX_DIGITS) throw new RangeError('Too long to answer here');
       tokens.push({ type: 'number', value: Fraction.parse(number[0]) });
       i = DECIMAL.lastIndex;
     } else if (text.startsWith('**', i)) {

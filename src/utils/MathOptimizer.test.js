@@ -181,6 +181,24 @@ describe('MathOptimizer decimals and number words', () => {
     expect(typeof optimizer.solveMath(`${'('.repeat(5000)}1${')'.repeat(5000)} plus 1`)).toBe('string');
   });
 
+  test('leaves very long numbers to the API without working them out', () => {
+    // A 100,000-digit decimal used to take seconds to reduce
+    let digits = '';
+    for (let i = 0; i < 100000; i++) digits += (i * 7919) % 10;
+    const started = performance.now();
+    expect(optimizer.solveMath(`0.${digits} plus 1`)).toBe('Error: Too long to answer here');
+    expect(optimizer.solveMath(`${'9'.repeat(1001)} plus 1`)).toBe('Error: Too long to answer here');
+    expect(performance.now() - started).toBeLessThan(1000);
+    // Up to 1000 digits is fine when the answer can be shown
+    expect(optimizer.solveMath(`0.${'0'.repeat(990)}5 times 2 times 10 to the power of 990`)).toBe(1);
+  });
+
+  test('keeps the working small, so each step stays quick', () => {
+    // (2/3)^7000 is about 18,000 bits; a double never needs more than about 1,100
+    expect(optimizer.solveMath(`(2/3)^7000${'*1'.repeat(90)}`)).toBe('Error: Result is too large to show exactly');
+    expect(optimizer.solveMath('(2/3)^1000 times (3/2)^1000')).toBe(1);
+  });
+
   test('keeps "**" together next to numbers', () => {
     expect(optimizer.recognizeMath('2**3')).toBe(true);
     expect(optimizer.solveMath('2**3')).toBe(8);
