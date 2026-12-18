@@ -68,7 +68,7 @@ const QUESTION_START = /^(what is|what['\u2019]s|whats|please|can you|please tel
 // ×, ÷ and the minus sign (−), as typed on phones or pasted, read as * / -
 // A typed minus sign is always a minus, never a hyphen, so it gets a space before
 // it: "twenty−five" is 20 - 5, and "2^−1" stays 2^ -1
-const TYPED_OPERATORS = { '\u2212': ' -', '×': '*', '÷': '/' };
+const TYPED_OPERATORS = { '\u2212': ' -', '×': ' * ', '÷': ' / ' };
 // A comma before a space or the end ("1,000" and "1,5" are left for the API)
 const QUESTION_PUNCTUATION = /,(?=\s|$)/g;
 // A digit or a word, to find where the last number in a question ends
@@ -519,7 +519,7 @@ function isSignOff(words, bare) {
 }
 
 function removeSignOffs(text) {
-  // Drops sign-offs, question punctuation (the "," words cleanInput leaves)
+  // Drops sign-offs, question punctuation (the "," words cleanInput makes)
   // and a sentence-ending period from the end, a word at a time: "2 plus 2.
   // thanks x" asks 2 plus 2. cleanInput leaves one space between words.
   const words = text.split(' ');
@@ -537,7 +537,7 @@ function removeSignOffs(text) {
       break;
     }
   }
-  return words.filter((word) => word !== ',').join(' ');
+  return words.join(' ');
 }
 
 // ------------------------------------------------------------------- class
@@ -552,11 +552,12 @@ class MathOptimizer {
      */
     userInput = userInput.replace(QUESTION_START, '');
     userInput = userInput.replace(/[\u2212×÷]/g, (symbol) => TYPED_OPERATORS[symbol]);
-    // Question punctuation becomes a "," word rather than vanishing, so the
-    // words either side stay apart, and removeSignOffs can tell a kiss after
-    // it ("6 x 7? x") from algebra ("10 - 2 x"). Every other symbol is left for
-    // the tokenizer, which sends the question to the API: "6 over 3%",
-    // "[2+3]*4", "√9 plus 1" and "1 + 2x = 7" mean something else without it.
+    // A comma, or a "?" after the last number, becomes a "," word. At the end
+    // removeSignOffs drops it ("2 plus 2, thanks") and can tell a kiss after
+    // it ("6 x 7? x") from algebra ("10 - 2 x"). Anywhere else it stays, as
+    // does every other symbol, for the tokenizer, which sends the question to
+    // the API: "2 * (3, -4)", "6 over 3%", "[2+3]*4", "√9 plus 1" and
+    // "1 + 2x = 7" mean something else without it.
     userInput = dropFinalQuestionMarks(userInput.replace(QUESTION_PUNCTUATION, ' , '));
     userInput = userInput.replace(EXCLAMATION, (match, word) =>
       (wordValue(word.toLowerCase()) === undefined ? `${word} ` : match));

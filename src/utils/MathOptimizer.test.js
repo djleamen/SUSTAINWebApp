@@ -74,6 +74,8 @@ describe('MathOptimizer decimals and number words', () => {
     ['2 plus 2. x', 4],
     ['two plus two. x', 4],
     ['2 plus 2, x', 4],
+    ['2 plus 2, thanks, mate x', 4],
+    ['2 plus 3,', 5],
     ['6 x 7? x', 42],
     ['2 plus 2 thanks x', 4],
     ['2 plus 2 xx', 4],
@@ -254,6 +256,8 @@ describe('MathOptimizer decimals and number words', () => {
       '0 + 0.999...', '0 + 0.999...?', '1 divided by 3 = 0.333...', '2 plus 2...', // may be a repeating decimal
       // A lone "x" right after a number may be algebra, not a kiss
       '10 - 2 x', '3 + 2 x', 'what is 6 x 7 x', '(2+3) x', 'two plus two x', 'one plus twenty-five x',
+      '2××3', '2*×3', '2×*3', '2××-3', '2÷÷3', // two operators in a row, not a power
+      '2 * (3, -4)', 'one thousand, two hundred plus one', '2, 3 plus 1', // a comma inside the question
     ];
     for (const question of questions) expect(typeof optimizer.solveMath(question), question).toBe('string');
   });
