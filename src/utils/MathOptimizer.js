@@ -1,10 +1,19 @@
 /**
  * MathOptimizer Module
- * Provides functionalities to recognize, parse, and solve mathematical expressions
- * given in natural language or symbolic form.
- * 
+ * Answers simple arithmetic in the chat locally, so it doesn't cost an API call.
+ *
+ * A question is read in three steps:
+ *   1. cleanInput drops "what is", punctuation and sign-offs ("thanks x").
+ *   2. tokenize turns the rest into numbers, operators and brackets. Digits and
+ *      number words ("twenty-five", "three point five") both become numbers.
+ *   3. A small parser works out the value with exact fractions, so 0.1 + 0.2 is
+ *      exactly 0.3 and large whole numbers keep every digit.
+ * Anything that doesn't fit, such as "2x + 3" or "box plus 2", gives an
+ * "Error: ..." string, and the app asks the API instead. A wrong answer here
+ * would be shown as fact; an API call only costs a few tokens.
+ *
  * Author: SUSTAIN Development Team
- * Last Modified: Jan 2026
+ * Last Modified: Dec 2026
  */
 
 // Number words by role, for checking that a run of words names one number
@@ -24,15 +33,22 @@ const SCALES = new Map(Object.entries({
 // A number splits into groups at these, largest first
 const LARGE_SCALES = ['billion', 'million', 'thousand'];
 
+// Operator words, and the operator each one means
+const OPERATOR_WORDS = new Map(Object.entries({
+  plus: '+', minus: '-', times: '*', over: '/', x: '*'
+}));
+// Operators of more than one word, tried where their first word starts
+const OPERATOR_PHRASES = [
+  [/multiplied by\b/iy, '*'],
+  [/divided by\b/iy, '/'],
+  [/to the power of\b/iy, '^']
+];
+
 // Sign-offs at the end of a message: "what's 6 x 7? ta luv x" asks 6 x 7.
 const SIGN_OFF_WORDS = new Set([
   'thanks', 'thx', 'ty', 'ta', 'cheers', 'please', 'pls', 'plz', 'luv', 'love', 'mate', 'hun', 'babe'
 ]);
 const KISSES = /^(?:x+|(?:xo)+x?)$/i;
-
-// An "x" right after a number or ")" and right before one; cleanInput leaves
-// at most one space between words. See timesX for the hex case.
-const TIMES_X = /([\d)])( ?)x( ?)(?=-?[\d(.])/gi;
 
 // A character, an operator, then another character. One character on each side
 // finds the same inputs as a whole word would, without the backtracking. The
@@ -46,53 +62,149 @@ const MATH_PATTERN = new RegExp(
   'i'
 );
 
+// Limits that keep a long or huge question from tying up the page; past them
+// the question goes to the API.
+const MAX_TOKENS = 200;
+const MAX_BITS = 20000; // about 6,000 digits in a numerator or denominator
+const MAX_NUMBER_WORDS = 40; // the most words one number is looked for in
+const APPROXIMATE_DIGITS = 15; // digits shown of a result worked out with doubles
+
+const DECIMAL = /(?:\d+(?:\.\d+)?|\.\d+)/y;
+const WORD = /[a-z]+/iy;
+
+// ---------------------------------------------------------------- fractions
+
+function gcd(a, b) {
+  while (b !== 0n) [a, b] = [b, a % b];
+  return a;
+}
+
+function bits(n) {
+  return (n < 0n ? -n : n).toString(16).length * 4;
+}
+
+class Fraction {
+  // An exact rational number n / d, with d > 0 and no common factor
+  constructor(n, d = 1n) {
+    if (d === 0n) throw new RangeError('Division by zero');
+    if (d < 0n) [n, d] = [-n, -d];
+    const g = gcd(n < 0n ? -n : n, d);
+    this.n = n / g;
+    this.d = d / g;
+    if (bits(this.n) + bits(this.d) > MAX_BITS) {
+      throw new RangeError('Result is too large to show exactly');
+    }
+  }
+
+  static parse(text) {
+    // "12", "0.5", ".5": exactly the decimal written
+    const match = /^(\d*)(?:\.(\d+))?$/.exec(text);
+    if (!match || !(match[1] || match[2])) throw new SyntaxError(`Not a number: ${text}`);
+    const [, whole, fraction = ''] = match;
+    return new Fraction(BigInt((whole || '0') + fraction), 10n ** BigInt(fraction.length));
+  }
+
+  add(other) { return new Fraction(this.n * other.d + other.n * this.d, this.d * other.d); }
+  sub(other) { return new Fraction(this.n * other.d - other.n * this.d, this.d * other.d); }
+  mul(other) { return new Fraction(this.n * other.n, this.d * other.d); }
+  div(other) { return new Fraction(this.n * other.d, this.d * other.n); }
+  neg() { return new Fraction(-this.n, this.d); }
+
+  pow(exponent) {
+    // A whole exponent stays exact; any other is computed with doubles
+    if (exponent.d !== 1n) return new Approximation(this.toNumber() ** exponent.toNumber());
+    const k = exponent.n < 0n ? -exponent.n : exponent.n;
+    if (BigInt(Math.max(bits(this.n), bits(this.d))) * k > BigInt(MAX_BITS)) {
+      if (this.d === 1n && (this.n === 1n || (this.n === 0n && exponent.n > 0n))) return this;
+      throw new RangeError('Result is too large to show exactly');
+    }
+    const n = this.n ** k;
+    const d = this.d ** k;
+    return exponent.n < 0n ? new Fraction(d, n) : new Fraction(n, d);
+  }
+
+  toNumber() {
+    // The nearest double, rounding half to even, as dividing two doubles does
+    if (this.n === 0n) return 0;
+    const a = this.n < 0n ? -this.n : this.n;
+    let e = Math.max(a.toString(2).length - this.d.toString(2).length - 53, -1074);
+    let m;
+    let rest;
+    let divisor;
+    for (;;) {
+      const num = e < 0 ? a << BigInt(-e) : a;
+      divisor = e < 0 ? this.d : this.d << BigInt(e);
+      m = num / divisor;
+      rest = num - m * divisor;
+      if (m < 2n ** 53n) break;
+      e++; // the first guess can be one bit short
+    }
+    if (2n * rest > divisor || (2n * rest === divisor && m % 2n === 1n)) m++;
+    const value = Number(m) * 2 ** e;
+    return this.n < 0n ? -value : value;
+  }
+}
+
+class Approximation {
+  // A value that can't be exact, such as 2 ^ 0.5; once there, it stays one
+  constructor(value) {
+    if (!Number.isFinite(value)) throw new RangeError('Result is not a real number');
+    this.value = value;
+  }
+
+  static of(x) { return x instanceof Approximation ? x : new Approximation(x.toNumber()); }
+  add(other) { return new Approximation(this.value + Approximation.of(other).value); }
+  sub(other) { return new Approximation(this.value - Approximation.of(other).value); }
+  mul(other) { return new Approximation(this.value * Approximation.of(other).value); }
+  div(other) {
+    const divisor = Approximation.of(other).value;
+    if (divisor === 0) throw new RangeError('Division by zero');
+    return new Approximation(this.value / divisor);
+  }
+  neg() { return new Approximation(-this.value); }
+  pow(other) { return new Approximation(this.value ** Approximation.of(other).value); }
+  toNumber() { return this.value; }
+}
+
+function combine(left, op, right) {
+  // An Approximation on either side makes the result one
+  const a = right instanceof Approximation ? Approximation.of(left) : left;
+  switch (op) {
+    case '+': return a.add(right);
+    case '-': return a.sub(right);
+    case '*': return a.mul(right);
+    case '/': return a.div(right);
+    default: return a.pow(right);
+  }
+}
+
+function toAnswer(value) {
+  /**
+   * The number to show for a value.
+   *
+   * An exact value is rounded once, to the nearest double, so 0.1 + 0.2 shows
+   * 0.3 and 1 / 3 shows 0.3333333333333333. A value worked out with doubles
+   * (a power such as 2 ^ 0.5) shows 15 significant digits, the ones it can be
+   * sure of. A result that would look like a whole number without being one
+   * (1 + 2^-60), or that is past 2^53 and so can't be shown digit for digit,
+   * is left to the API.
+   */
+  const exact = value instanceof Fraction;
+  const closest = value.toNumber();
+  const shown = exact ? closest : Number(closest.toPrecision(APPROXIMATE_DIGITS));
+  if (!Number.isFinite(shown) || Math.abs(shown) > Number.MAX_SAFE_INTEGER) {
+    throw new RangeError('Result is too large to show exactly');
+  }
+  if (Number.isInteger(shown) && !(exact ? value.d === 1n : Number.isInteger(closest))) {
+    throw new RangeError('Result needs more digits than can be shown');
+  }
+  return shown;
+}
+
+// ------------------------------------------------------------- number words
+
 function wordValue(word) {
   return UNITS.get(word) ?? TEENS.get(word) ?? TENS.get(word) ?? SCALES.get(word);
-}
-
-function isNumberWord(token) {
-  /**
-   * True for "five", "hundred", "point", "twenty-five" and "one-hundred-and-five".
-   * A hyphen at either end, or two in a row, means it is not one word:
-   * "-two" is a minus sign and a number.
-   */
-  const parts = token.toLowerCase().split('-');
-  if (parts.includes('')) return false;
-  return parts.every((part, i) =>
-    wordValue(part) !== undefined || part === 'point' ||
-    (part === 'and' && i < parts.length - 1 && parts.slice(0, i).some((p) => SCALES.has(p)))
-  );
-}
-
-// The most words one hyphenated number is looked for in, once the whole word
-// is not a number: bounds the work on a long chain like "two-two-two-...".
-const MAX_HYPHENATED_WORDS = 12;
-
-function splitNumberChain(part) {
-  // "two-ten-seven" is 2 - 10 - 7 and "twenty-five-two" is 25 - 2: the longest
-  // number at the start, then the rest. "x-two" is "x", "-", "two".
-  const words = part.split('-');
-  const lower = words.map((w) => w.toLowerCase());
-  if (!lower.some((w) => wordValue(w) !== undefined)) return [part];
-  if (wordsToNumber(lower) !== null) return [part];
-  const pieces = [];
-  let i = 0;
-  while (i < words.length) {
-    let j = Math.min(words.length, i + MAX_HYPHENATED_WORDS);
-    while (j > i + 1 && wordsToNumber(lower.slice(i, j)) === null) j--;
-    if (pieces.length > 0) pieces.push('-');
-    pieces.push(words.slice(i, j).join('-'));
-    i = j;
-  }
-  return pieces;
-}
-
-function splitHyphens(token) {
-  // A hyphen next to a digit, a bracket or the end of a word is a minus sign:
-  // "two-1", "1-two", "-two". Between two words it joins a number
-  // ("twenty-five", "one-hundred-and-five") or, when they don't make one,
-  // is a minus sign too: see splitNumberChain.
-  return token.split(/((?<![a-z])-|-(?![a-z]))/i).filter(Boolean).flatMap(splitNumberChain);
 }
 
 function belowHundred(words) {
@@ -116,30 +228,32 @@ function belowThousand(words) {
   return head === null || tail === null ? null : head * 100 + tail;
 }
 
-function decimalWordsToNumber(words, point) {
-  // "three point one four", "point five": only units after "point"
-  const decimals = words.slice(point + 1); // "and" included, so "point and five" fails
-  if (decimals.length === 0 || !decimals.every((w) => UNITS.has(w))) return null;
-  const whole = point === 0 ? 0 : wordsToNumber(words.slice(0, point));
-  return whole === null ? null : Number(`${whole}.${decimals.map((w) => UNITS.get(w)).join('')}`);
-}
-
 function wordsToNumber(words) {
   /**
-   * The value of number words that name a single number, or null.
+   * The value of number words that name a single number, as a decimal string,
+   * or null.
    *
    * "five two" and "nineteen eighty four" are not one number, so they give
    * null rather than a sum: groups below a thousand, each followed by a
-   * smaller scale word than the one before, and only units after "point".
+   * smaller scale word than the one before, "and" only after a scale word,
+   * and only units after "point".
    *
    * @param {string[]} words - Lowercase number words, "and" included.
-   * @returns {number|null}
+   * @returns {string|null}
    */
+  if (words.length === 0 || words.at(-1) === 'and') return null;
   const point = words.indexOf('point');
-  if (point !== -1) return decimalWordsToNumber(words, point);
+  if (point !== -1) {
+    // "three point one four", "point five"
+    const decimals = words.slice(point + 1);
+    if (decimals.length === 0 || !decimals.every((w) => UNITS.has(w))) return null;
+    const whole = point === 0 ? '0' : wordsToNumber(words.slice(0, point));
+    return whole === null ? null : `${whole}.${decimals.map((w) => UNITS.get(w)).join('')}`;
+  }
+  const isAndAfterScale = (w, i) => w === 'and' && i > 0 && SCALES.has(words[i - 1]);
+  if (words.some((w, i) => w === 'and' && !isAndAfterScale(w, i))) return null;
   words = words.filter((w) => w !== 'and');
-  if (words.length === 0) return null;
-  if (words.length === 1) return wordValue(words[0]) ?? null; // "thousand" included
+  if (words.length === 1) return String(wordValue(words[0]) ?? '') || null; // "thousand" too
   let total = 0;
   for (const scale of LARGE_SCALES) {
     const i = words.indexOf(scale);
@@ -150,43 +264,194 @@ function wordsToNumber(words) {
       words = words.slice(i + 1);
     }
   }
-  if (words.length === 0) return total;
+  if (words.length === 0) return String(total);
   const rest = belowThousand(words);
-  return rest === null ? null : total + rest;
+  return rest === null ? null : String(total + rest);
 }
 
-function significantDigits(literal) {
-  return literal.replace('.', '').replace(/^0+/, '').length;
+function isNumberWord(word) {
+  return wordValue(word) !== undefined || word === 'point' || word === 'and';
 }
 
-function removeFloatNoise(result, expression) {
+// ------------------------------------------------------------------ tokens
+
+function readNumberWords(text, start, tokens) {
   /**
-   * 0.1 + 0.2 shows as 0.3, not 0.30000000000000004.
+   * Reads a run of number words from `start` and adds its numbers to tokens.
    *
-   * A double holds any number of up to 15 significant digits exactly, so when
-   * every number given has at most 15, digits past the 15th that differ by one
-   * unit in the last place are floating-point error. Otherwise they may be real
-   * (100000000000000.5, 1000000000000001 / 2) and the result stays as it is.
+   * The longest number at the start of the run is taken, then the next:
+   * "twenty-five" is 25, but "ten-two" is 10 - 2 and "twenty-five-two" is
+   * 25 - 2, since a hyphen that isn't inside a number is a minus sign. Two
+   * numbers with only a space between them ("five two") are left side by
+   * side, which the parser rejects.
+   *
+   * @returns {number} Where the run ends.
    */
-  if (Number.isInteger(result)) return result;
-  const literals = expression.match(/[\d.]+/g) ?? [];
-  if (literals.some((literal) => significantDigits(literal) > 15)) return result;
-  const rounded = Number(result.toPrecision(15));
-  const ulp = 2 ** Math.floor(Math.log2(Math.abs(result))) * Number.EPSILON;
-  return Math.abs(rounded - result) <= ulp ? rounded : result;
+  const words = [];
+  const separators = []; // what came before each word: ' ' or '-'
+  let i = start;
+  for (;;) {
+    WORD.lastIndex = i;
+    const match = WORD.exec(text);
+    if (!match || !isNumberWord(match[0].toLowerCase())) break;
+    words.push(match[0].toLowerCase());
+    i = WORD.lastIndex;
+    const separator = text[i];
+    if ((separator === ' ' || separator === '-') && /[a-z]/i.test(text[i + 1] ?? '')) {
+      separators.push(separator);
+      i++;
+    } else {
+      break;
+    }
+  }
+  // The loop may have stepped past a separator into a word that isn't a number
+  if (separators.length === words.length) i--;
+
+  let at = 0;
+  while (at < words.length) {
+    let end = Math.min(words.length, at + MAX_NUMBER_WORDS);
+    while (end > at && wordsToNumber(words.slice(at, end)) === null) end--;
+    if (end === at) throw new SyntaxError(`Not a number: ${words[at]}`);
+    tokens.push({ type: 'number', value: Fraction.parse(wordsToNumber(words.slice(at, end))) });
+    if (end < words.length && separators[end - 1] === '-') tokens.push({ type: '-' });
+    if (tokens.length > MAX_TOKENS) throw new RangeError('Too long to answer here');
+    at = end;
+  }
+  return i;
 }
 
-function timesX(match, before, space, after, offset, text) {
-  // "x" multiplies only between two numbers ("3x4", "3 x 4", "(1+2) x 3"): not
-  // in "2x + 3" or "2x-3", which are algebra, nor after a lone 0, as in the hex
-  // number "0x10". A minus sign may follow a spaced x or one after a bracket:
-  // "10 x -2", "(2)x-3".
-  const negative = text[offset + match.length] === '-';
-  if (negative && !(space && after) && before !== ')') return match;
-  const partOfNumber = offset > 0 && /[\w.]/.test(text[offset - 1]);
-  if (before === '0' && space === '' && !partOfNumber) return match;
-  return `${before}${space}*${after}`;
+function readWord(text, start, tokens) {
+  // An operator word, an operator phrase, or a run of number words
+  for (const [phrase, op] of OPERATOR_PHRASES) {
+    phrase.lastIndex = start;
+    if (phrase.test(text)) {
+      tokens.push({ type: op });
+      return phrase.lastIndex;
+    }
+  }
+  WORD.lastIndex = start;
+  const word = WORD.exec(text)[0].toLowerCase();
+  if (OPERATOR_WORDS.has(word)) {
+    tokens.push({ type: OPERATOR_WORDS.get(word), x: word === 'x' });
+    return WORD.lastIndex;
+  }
+  if (isNumberWord(word)) return readNumberWords(text, start, tokens);
+  throw new SyntaxError(`Not a math word: ${word}`);
 }
+
+function tokenize(text) {
+  const tokens = [];
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i];
+    DECIMAL.lastIndex = i;
+    const number = DECIMAL.exec(text);
+    if (char === ' ') {
+      i++;
+    } else if (number) {
+      // A lone 0 before an x is a hex number ("0x10"), not 0 times 10
+      if (number[0] === '0' && /x/i.test(text[DECIMAL.lastIndex] ?? '')) {
+        throw new SyntaxError('Hex number');
+      }
+      tokens.push({ type: 'number', value: Fraction.parse(number[0]) });
+      i = DECIMAL.lastIndex;
+    } else if (text.startsWith('**', i)) {
+      tokens.push({ type: '^' });
+      i += 2;
+    } else if ('+-*/^()'.includes(char)) {
+      tokens.push({ type: char });
+      i++;
+    } else if (/[a-z]/i.test(char)) {
+      i = readWord(text, i, tokens);
+    } else {
+      throw new SyntaxError(`Unexpected "${char}"`);
+    }
+    if (tokens.length > MAX_TOKENS) throw new RangeError('Too long to answer here');
+  }
+  return tokens;
+}
+
+// ------------------------------------------------------------------ parser
+
+class Parser {
+  /**
+   * Evaluates tokens by the usual rules:
+   *
+   *   expression = term (("+" | "-") term)*
+   *   term       = unary (("*" | "/") unary)*
+   *   unary      = ("+" | "-") unary | power
+   *   power      = primary ("^" unary)?      2^3^2 is 2^9
+   *   primary    = number | "(" expression ")"
+   *
+   * Two readings that people disagree on are refused, so the API answers:
+   * a sign before a power ("-2^2": -4 or 4?), and a sign after an "x"
+   * ("2x - 3" is algebra, not 2 * -3).
+   */
+  constructor(tokens) {
+    this.tokens = tokens;
+    this.at = 0;
+  }
+
+  peek() { return this.tokens[this.at]?.type; }
+  next() { return this.tokens[this.at++]; }
+
+  evaluate() {
+    const value = this.expression();
+    if (this.at < this.tokens.length) throw new SyntaxError('Unexpected token');
+    return value;
+  }
+
+  expression() {
+    let value = this.term();
+    while (this.peek() === '+' || this.peek() === '-') {
+      const op = this.next().type;
+      value = combine(value, op, this.term());
+    }
+    return value;
+  }
+
+  term() {
+    let value = this.unary();
+    while (this.peek() === '*' || this.peek() === '/') {
+      const token = this.next();
+      if (token.x && (this.peek() === '+' || this.peek() === '-')) {
+        throw new SyntaxError('"x" before a sign reads as algebra');
+      }
+      value = combine(value, token.type, this.unary());
+    }
+    return value;
+  }
+
+  unary(signed = false) {
+    if (this.peek() === '+' || this.peek() === '-') {
+      const op = this.next().type;
+      const value = this.unary(true);
+      return op === '-' ? value.neg() : value;
+    }
+    return this.power(signed);
+  }
+
+  power(signed) {
+    const base = this.primary();
+    if (this.peek() !== '^') return base;
+    if (signed) throw new SyntaxError('A sign before a power can be read two ways');
+    this.next();
+    return combine(base, '^', this.unary());
+  }
+
+  primary() {
+    const token = this.next();
+    if (token?.type === 'number') return token.value;
+    if (token?.type === '(') {
+      const value = this.expression();
+      if (this.next()?.type !== ')') throw new SyntaxError('Unbalanced parentheses');
+      return value;
+    }
+    throw new SyntaxError('Expected a number');
+  }
+}
+
+// ---------------------------------------------------------------- sign-offs
 
 function withoutEndPeriods(word) {
   let end = word.length;
@@ -212,216 +477,49 @@ function removeSignOffs(text) {
   return words.join(' ');
 }
 
-function hasBalancedParentheses(expression) {
-  let depth = 0;
-  for (const char of expression) {
-    if (char === '(') depth++;
-    if (char === ')') depth--;
-    if (depth < 0) return false;
-  }
-  return depth === 0;
-}
+// ------------------------------------------------------------------- class
 
 class MathOptimizer {
-    constructor() {
-      this.wordToOperator = {
-        'plus': '+',
-        'minus': '-',
-        'times': '*',
-        'multiplied by': '*',
-        'x': '*',
-        'X': '*',
-        'divided by': '/',
-        'over': '/',
-        'to the power of': '**',
-        '^': '**'
-      };
-  
-    }
-  
-    cleanInput(userInput) {
-      /**
-       * Cleans the user input by removing polite phrases and unwanted characters.
-       * 
-       * @param {string} userInput - The raw user input string.
-       * @returns {string} The cleaned user input string.
-       */
-      userInput = userInput.replace(/^(what is|what's|whats|please|can you|please tell me)\s*/i, '');
-      userInput = userInput.replace(/[^\w\s+\-*/^().]/g, '');
-      userInput = userInput.replace(/\s+/g, ' ').trim();
-      // Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
-      // Any other period stays, so "1..2" is still invalid rather than 1.2.
-      return removeSignOffs(userInput);
-    }
-  
+  cleanInput(userInput) {
+    /**
+     * Cleans the user input by removing polite phrases and unwanted characters.
+     *
+     * @param {string} userInput - The raw user input string.
+     * @returns {string} The cleaned user input string.
+     */
+    userInput = userInput.replace(/^(what is|what's|whats|please|can you|please tell me)\s*/i, '');
+    userInput = userInput.replace(/[^\w\s+\-*/^().]/g, '');
+    userInput = userInput.replace(/\s+/g, ' ').trim();
+    // Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
+    // Any other period stays, so "1..2" is still invalid rather than 1.2.
+    return removeSignOffs(userInput);
+  }
+
   recognizeMath(userInput) {
-    // Recognizes if the user input contains a mathematical expression
+    // Whether the input looks like a sum at all; solveMath decides if it is one
     return MATH_PATTERN.test(userInput);
   }
 
-  convertWordsToNumbers(userInput) {
-      /**
-       * Converts word-based numbers in the user input to their numeric equivalents.
-       *
-       * Each run of number words is converted as a whole: word by word,
-       * "twenty five" became "20 5". "and" only continues a run after
-       * hundred, thousand, million or billion, as in "one hundred and five".
-       * A run that doesn't name one number ("five two") is left as words.
-       *
-       * @param {string} userInput - The user input string with word-based numbers.
-       * @returns {string} The user input string with numeric values.
-       */
-      // Parentheses and operators are tokens of their own, so "two+two" and
-      // "(two plus three)" still convert; see splitHyphens for "-".
-      // Spaces are tokens too, and are kept, so "-two" stays "-2" rather than "- 2".
-      const tokens = userInput.split(/(\*\*|[()+*/^]|\s+)/).filter(Boolean).flatMap(splitHyphens);
-      const isSpace = (token) => token.trim() === '';
-      const result = [];
-      let run = [];
-      const flush = () => {
-        const trailing = [];
-        while (run.length > 0 && (isSpace(run.at(-1)) || run.at(-1).toLowerCase() === 'and')) {
-          trailing.unshift(run.pop());
-        }
-        const words = run.join(' ').toLowerCase().replaceAll('-', ' ').split(/\s+/).filter(Boolean);
-        // A lone "point" is not a number: "what's the point" is not math
-        const value = words.some((w) => w !== 'point') ? wordsToNumber(words) : null;
-        if (value === null) {
-          result.push(...run);
-        } else {
-          result.push(String(value));
-        }
-        result.push(...trailing);
-        run = [];
-      };
-      for (const token of tokens) {
-        if (isSpace(token)) {
-          (run.length > 0 ? run : result).push(token);
-          continue;
-        }
-        const continuesNumber = token.toLowerCase() === 'and' &&
-          run.some((t) => t.toLowerCase().split('-').some((p) => SCALES.has(p)));
-        if (isNumberWord(token) || continuesNumber) {
-          run.push(token);
-        } else {
-          flush();
-          result.push(token);
-        }
-      }
-      flush();
-      return result.join('');
+  solveMath(userInput) {
+    /**
+     * Solves the mathematical expression contained in the user input.
+     *
+     * @param {string} userInput - The user input string containing a math expression.
+     * @returns {number|string} The result, or an "Error: ..." string when the
+     *   input can't be answered exactly here and should go to the API.
+     */
+    userInput = this.cleanInput(userInput);
+    // What a sign-off leaves must still be a sum: "what's 6 x thanks" is not 6
+    if (!this.recognizeMath(userInput)) {
+      return 'Error: Not a math expression';
     }
-  
-    convertOps(userInput) {
-      /**
-       * Converts word-based operators in the user input to their symbolic equivalents.
-       * 
-       * @param {string} userInput - The user input string with word-based operators.
-       * @returns {string} The user input string with symbolic operators.
-       */
-      for (const [word, operator] of Object.entries(this.wordToOperator)) {
-        if (!['to the power of', '^', 'x', 'X'].includes(word)) {
-          // Whole words only: "over" but not the one in "moreover"
-          userInput = userInput.replaceAll(new RegExp(`(?<![a-z])${word}(?![a-z])`, 'gi'), operator);
-        }
-      }
-      userInput = userInput.replaceAll(TIMES_X, timesX);
-      // Convert power operators last
-      userInput = userInput.replaceAll(/\bto the power of\b/gi, '**');
-      userInput = userInput.replaceAll('^', '**');
-      return userInput;
-    }
-  
-    solveMath(userInput) {
-      /**
-       * Solves the mathematical expression contained in the user input.
-       * 
-       * @param {string} userInput - The user input string containing a math expression.
-       * @returns {number|string} The result of the computation or an error message.
-       */
-      userInput = this.cleanInput(userInput);
-      // What a sign-off leaves must still be a sum: "what's 6 x thanks" is not 6
-      if (!this.recognizeMath(userInput)) {
-        return 'Error: Not a math expression';
-      }
-      userInput = this.convertWordsToNumbers(userInput);
-      userInput = this.convertOps(userInput);
-  
-      try {
-        const result = this.safeMathEval(userInput);
-        return result;
-      } catch (error) {
-        return `Error: ${error.message}`;
-      }
-    }
-
-    safeMathEval(expression) {
-      /**
-       * Safely evaluates a mathematical expression.
-       * 
-       * @param {string} expression - The mathematical expression to evaluate.
-       * @returns {number} The result of the evaluated expression.
-       * @throws Will throw an error if the expression contains invalid characters or patterns.
-       */
-      // Keep the spaces: removing them turned "5 2" into 52 and "2 * * 3" into 2**3.
-      // Drop leading zeros, which strict mode rejects as octal: "007" -> "7".
-      const cleanExpression = expression.trim().replaceAll(/(?<![\d.])0+(?=\d)/g, '');
-
-      // Strict validation: only allow digits, operators, parentheses, decimal points and spaces
-      if (!/^[\d+\-*/().\s]+$/.test(cleanExpression)) {
-        throw new Error("Invalid characters in expression");
-      }
-
-      // Additional security checks to prevent code injection attempts
-      const dangerousPatterns = [
-        /constructor/i,
-        /__proto__/i,
-        /prototype/i,
-        /function/i,
-        /=>/,
-        /\[/,
-        /\]/,
-        /\{/,
-        /\}/,
-        /;/,
-        /,/,
-        /\\x/,
-        /\\u/
-      ];
-
-      for (const pattern of dangerousPatterns) {
-        if (pattern.test(cleanExpression)) {
-          throw new Error("Expression contains potentially dangerous patterns");
-        }
-      }
-
-      if (!hasBalancedParentheses(cleanExpression)) {
-        throw new Error("Unbalanced parentheses");
-      }
-
-      // Parse and evaluate the expression safely
-      try {
-        // Create a sandboxed function with no access to global scope
-        // Use strict mode and immediately invoked function to limit scope
-        const func = new Function('"use strict"; return (' + cleanExpression + ')');
-        const result = func();
-        
-        // Validate the result is a finite number
-        if (!Number.isFinite(result)) {
-          throw new TypeError("Result is not a valid number");
-        }
-        // Past 2^53 a number is only approximate: 3^40 would show as ...929000
-        if (Number.isInteger(result) && !Number.isSafeInteger(result)) {
-          throw new RangeError("Result is too large to show exactly");
-        }
-
-        return removeFloatNoise(result, cleanExpression);
-      } catch (evaluationError) {
-        // Re-throw with a more specific error message
-        throw new Error(`Invalid mathematical expression: ${evaluationError.message}`, { cause: evaluationError });
-      }
+    try {
+      return toAnswer(new Parser(tokenize(userInput)).evaluate());
+    } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof RangeError)) throw error;
+      return `Error: ${error.message}`;
     }
   }
-  
-  export default MathOptimizer;
-  
+}
+
+export default MathOptimizer;

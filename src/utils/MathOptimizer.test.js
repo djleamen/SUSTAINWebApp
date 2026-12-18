@@ -46,6 +46,7 @@ describe('MathOptimizer decimals and number words', () => {
     expect(optimizer.solveMath('1000000000000000.5 plus 0')).toBe(1000000000000000.5);
     expect(optimizer.solveMath('1000000000000001 divided by 2')).toBe(500000000000000.5);
     expect(optimizer.solveMath('0.12345678901234568 plus 0')).toBe(0.12345678901234568);
+    expect(optimizer.solveMath('123456789012345.67 plus 0')).toBe(123456789012345.67);
   });
 
   test.each([
@@ -87,12 +88,6 @@ describe('MathOptimizer decimals and number words', () => {
     ['ten-two', 8],
     ['two-(three)', -1],
     ['twenty-five-5', 20],
-    // A minus sign after a spaced x
-    ['ten x -10', -100],
-    ['ten x -two', -20],
-    ['(2) x -2.5', -5],
-    ['(ten)x-1', -10],
-    ['(two)x-two', -4],
     ['two-ten-seven', -15],
     ['twenty-five-two', 23]
   ])('recognizes and solves %j', (input, expected) => {
@@ -113,11 +108,63 @@ describe('MathOptimizer decimals and number words', () => {
     'box plus 2',
     "what's the point plus 2",
     '2x-3',
-    '2x -3'
+    '2x -3',
+    // A sign after "x" reads as algebra ("2x - 3"), so any of these goes to the API
+    'ten x -10',
+    '(2) x -2.5',
+    '(two)x-two',
+    // A sign before a power: -4 or 4?
+    '-2^2',
+    '-2.5 to the power of two',
+    // Answers that would look whole without being whole, or are past 2^53
+    '1 plus 2 to the power of -60',
+    '123456789012345.999999 plus 0',
+    '9007199254740993 plus 0',
+    // No real answer
+    '1 divided by 0',
+    '0 to the power of -1',
+    '(0 minus 8) to the power of 0.5',
+    // Words that aren't numbers or operators
+    'ten and two plus one'
   ])('leaves %j to the API instead of answering it', (input) => {
     const result = optimizer.solveMath(input);
     expect(typeof result).toBe('string');
     expect(result.startsWith('Error')).toBe(true);
+  });
+
+  test('works out whole numbers and decimals exactly', () => {
+    // Each of these was off by a little when worked out with doubles
+    expect(optimizer.solveMath('1.1 to the power of 3')).toBe(1.331);
+    expect(optimizer.solveMath('9007199254740993 minus 9007199254740992')).toBe(1);
+    expect(optimizer.solveMath('9007199254740991 plus 2 minus 9007199254740991')).toBe(2);
+    expect(optimizer.solveMath('9007199254740993 over 3')).toBe(3002399751580331);
+    expect(optimizer.solveMath('0.1 times 3')).toBe(0.3);
+    expect(optimizer.solveMath('1 divided by 3 times 3')).toBe(1);
+  });
+
+  test('rounds an answer once, at the end', () => {
+    expect(optimizer.solveMath('1 divided by 3')).toBe(0.3333333333333333);
+    expect(optimizer.solveMath('1 plus 2 to the power of -52')).toBe(1.0000000000000002);
+    expect(optimizer.solveMath('100000000000000 plus 1 divided by 3')).toBe(100000000000000.33);
+    // Worked out with doubles, so only 15 digits are shown
+    expect(optimizer.solveMath('2 to the power of 0.5')).toBe(1.4142135623731);
+    expect(optimizer.solveMath('4 to the power of 0.5')).toBe(2);
+  });
+
+  test('follows the usual order of operations', () => {
+    expect(optimizer.solveMath('2 plus 3 times 4')).toBe(14);
+    expect(optimizer.solveMath('10 minus 4 minus 3')).toBe(3);
+    expect(optimizer.solveMath('2^3^2')).toBe(512);
+    expect(optimizer.solveMath('(0 minus 2)^2')).toBe(4);
+    expect(optimizer.solveMath('-(2^2)')).toBe(-4);
+    expect(optimizer.solveMath('2 to the power of -1')).toBe(0.5);
+    expect(optimizer.solveMath('2 times -3')).toBe(-6);
+  });
+
+  test('leaves very long questions to the API', () => {
+    expect(typeof optimizer.solveMath(`1${' plus 1'.repeat(5000)}`)).toBe('string');
+    expect(typeof optimizer.solveMath(`${'one '.repeat(5000)}plus 1`)).toBe('string');
+    expect(typeof optimizer.solveMath(`${'('.repeat(5000)}1${')'.repeat(5000)} plus 1`)).toBe('string');
   });
 
   test('keeps "**" together next to numbers', () => {
@@ -138,6 +185,6 @@ describe('MathOptimizer decimals and number words', () => {
 
   test('does not see an x inside a word as multiplication', () => {
     expect(optimizer.recognizeMath('box 2')).toBe(false);
-    expect(optimizer.convertOps('max 3 moreover 2')).toBe('max 3 moreover 2');
+    expect(typeof optimizer.solveMath('max 3 moreover 2')).toBe('string');
   });
 });
