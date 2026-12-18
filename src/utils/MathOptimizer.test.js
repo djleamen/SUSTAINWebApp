@@ -81,15 +81,12 @@ describe('MathOptimizer decimals and number words', () => {
     ['2 + .5', 2.5],
     ['2 times (3)', 6],
     ['(2) times 3', 6],
-    // A hyphen that doesn't join one number is a minus sign
+    // A hyphen next to a digit or a bracket is a minus sign
     ['two-1', 1],
     ['1-two', -1],
     ['five-2', 3],
-    ['ten-two', 8],
     ['two-(three)', -1],
-    ['twenty-five-5', 20],
-    ['two-ten-seven', -15],
-    ['twenty-five-two', 23]
+    ['twenty-five-5', 20]
   ])('recognizes and solves %j', (input, expected) => {
     expect(optimizer.recognizeMath(input)).toBe(true);
     expect(optimizer.solveMath(input)).toBe(expected);
@@ -120,10 +117,18 @@ describe('MathOptimizer decimals and number words', () => {
     '1 plus 2 to the power of -60',
     '123456789012345.999999 plus 0',
     '9007199254740993 plus 0',
+    // No exact answer
+    '2 to the power of 0.5',
+    '2 to the power of (1 divided by 1000000000000000000)',
     // No real answer
     '1 divided by 0',
     '0 to the power of -1',
     '(0 minus 8) to the power of 0.5',
+    // Number words joined by a hyphen that don't make one number
+    'twenty-five-hundred plus one', // 2500, or 25 - 100?
+    'ninety-nine-hundred plus one',
+    'ten-two', // 8, or a score?
+    'two-ten-seven',
     // Words that aren't numbers or operators
     'ten and two plus one'
   ])('leaves %j to the API instead of answering it', (input) => {
@@ -146,9 +151,18 @@ describe('MathOptimizer decimals and number words', () => {
     expect(optimizer.solveMath('1 divided by 3')).toBe(0.3333333333333333);
     expect(optimizer.solveMath('1 plus 2 to the power of -52')).toBe(1.0000000000000002);
     expect(optimizer.solveMath('100000000000000 plus 1 divided by 3')).toBe(100000000000000.33);
-    // Worked out with doubles, so only 15 digits are shown
-    expect(optimizer.solveMath('2 to the power of 0.5')).toBe(1.4142135623731);
+  });
+
+  test('works out a fractional power only when its root is whole', () => {
     expect(optimizer.solveMath('4 to the power of 0.5')).toBe(2);
+    expect(optimizer.solveMath('27 to the power of (2 over 3)')).toBe(9);
+    expect(optimizer.solveMath('0.25 to the power of 0.5')).toBe(0.5);
+    expect(optimizer.solveMath('(10 to the power of -400) to the power of 0.5')).toBe(1e-200);
+    expect(optimizer.solveMath('0 to the power of (1 over 10 to the power of 400)')).toBe(0);
+    // These were off when powers were worked out with doubles
+    expect(optimizer.solveMath('9007199254740993 plus 4 to the power of 0.5 minus 9007199254740992')).toBe(3);
+    expect(optimizer.solveMath('4889859787328992 plus 4 to the power of 0.5')).toBe(4889859787328994);
+    expect(optimizer.solveMath('1234567890123456 plus (4 to the power of 0.5)')).toBe(1234567890123458);
   });
 
   test('follows the usual order of operations', () => {

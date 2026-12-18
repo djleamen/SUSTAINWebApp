@@ -7,10 +7,12 @@
  *   2. tokenize turns the rest into numbers, operators and brackets. Digits and
  *      number words ("twenty-five", "three point five") both become numbers.
  *   3. A small parser works out the value with exact fractions, so 0.1 + 0.2 is
- *      exactly 0.3 and large whole numbers keep every digit.
- * Anything that doesn't fit, such as "2x + 3" or "box plus 2", gives an
- * "Error: ..." string, and the app asks the API instead. A wrong answer here
- * would be shown as fact; an API call only costs a few tokens.
+ *      exactly 0.3 and large whole numbers keep every digit. The answer is
+ *      rounded once, at the end, for display.
+ * Anything that doesn't fit, such as "2x + 3" or "box plus 2", or that has no
+ * exact answer, such as 2 ^ 0.5, gives an "Error: ..." string, and the app asks
+ * the API instead. A wrong answer here would be shown as fact; an API call only
+ * costs a few tokens.
  *
  * Author: SUSTAIN Development Team
  * Last Modified: Dec 2026
@@ -67,7 +69,6 @@ const MATH_PATTERN = new RegExp(
 const MAX_TOKENS = 200;
 const MAX_BITS = 20000; // about 6,000 digits in a numerator or denominator
 const MAX_NUMBER_WORDS = 40; // the most words one number is looked for in
-const APPROXIMATE_DIGITS = 15; // digits shown of a result worked out with doubles
 
 const DECIMAL = /(?:\d+(?:\.\d+)?|\.\d+)/y;
 const WORD = /[a-z]+/iy;
@@ -79,8 +80,22 @@ function gcd(a, b) {
   return a;
 }
 
-function bits(n) {
-  return (n < 0n ? -n : n).toString(16).length * 4;
+function bitLength(n) {
+  return (n < 0n ? -n : n).toString(2).length;
+}
+
+function integerRoot(n, k) {
+  // The k-th root of n >= 0 when it is a whole number, else null
+  if (n < 2n) return n;
+  const size = BigInt(bitLength(n));
+  if (k > size) return null; // the root is between 1 and 2
+  let x = 1n << ((size + k - 1n) / k); // at least the root; Newton's method from above
+  for (;;) {
+    const y = ((k - 1n) * x + n / x ** (k - 1n)) / k;
+    if (y >= x) break;
+    x = y;
+  }
+  return x ** k === n ? x : null;
 }
 
 class Fraction {
@@ -91,7 +106,7 @@ class Fraction {
     const g = gcd(n < 0n ? -n : n, d);
     this.n = n / g;
     this.d = d / g;
-    if (bits(this.n) + bits(this.d) > MAX_BITS) {
+    if (bitLength(this.n) + bitLength(this.d) > MAX_BITS) {
       throw new RangeError('Result is too large to show exactly');
     }
   }
@@ -111,21 +126,28 @@ class Fraction {
   neg() { return new Fraction(-this.n, this.d); }
 
   pow(exponent) {
-    // A whole exponent stays exact; any other is computed with doubles
-    if (exponent.d !== 1n) return new Approximation(this.toNumber() ** exponent.toNumber());
+    // Exact for a whole exponent, and for a fraction p/q when the q-th root is
+    // whole, as in 4 ^ 0.5 or 27 ^ (2/3). Anything else, such as 2 ^ 0.5, has
+    // no exact answer and gives up.
+    let base = this;
+    if (exponent.d !== 1n) {
+      const n = this.n < 0n ? null : integerRoot(this.n, exponent.d);
+      const d = integerRoot(this.d, exponent.d);
+      if (n === null || d === null) throw new RangeError('No exact answer');
+      base = new Fraction(n, d);
+    }
     const k = exponent.n < 0n ? -exponent.n : exponent.n;
-    if (BigInt(Math.max(bits(this.n), bits(this.d))) * k > BigInt(MAX_BITS)) {
-      if (this.d === 1n && (this.n === 1n || (this.n === 0n && exponent.n > 0n))) return this;
+    // n ** k has at least k * (bitLength(n) - 1) bits; 0, 1 and -1 stay small
+    if (BigInt(Math.max(bitLength(base.n), bitLength(base.d)) - 1) * k > BigInt(MAX_BITS)) {
       throw new RangeError('Result is too large to show exactly');
     }
-    const n = this.n ** k;
-    const d = this.d ** k;
+    const n = base.n ** k;
+    const d = base.d ** k;
     return exponent.n < 0n ? new Fraction(d, n) : new Fraction(n, d);
   }
 
   toNumber() {
     // The nearest double, rounding half to even, as dividing two doubles does
-    if (this.n === 0n) return 0;
     const a = this.n < 0n ? -this.n : this.n;
     let e = Math.max(a.toString(2).length - this.d.toString(2).length - 53, -1074);
     let m;
@@ -145,60 +167,32 @@ class Fraction {
   }
 }
 
-class Approximation {
-  // A value that can't be exact, such as 2 ^ 0.5; once there, it stays one
-  constructor(value) {
-    if (!Number.isFinite(value)) throw new RangeError('Result is not a real number');
-    this.value = value;
-  }
-
-  static of(x) { return x instanceof Approximation ? x : new Approximation(x.toNumber()); }
-  add(other) { return new Approximation(this.value + Approximation.of(other).value); }
-  sub(other) { return new Approximation(this.value - Approximation.of(other).value); }
-  mul(other) { return new Approximation(this.value * Approximation.of(other).value); }
-  div(other) {
-    const divisor = Approximation.of(other).value;
-    if (divisor === 0) throw new RangeError('Division by zero');
-    return new Approximation(this.value / divisor);
-  }
-  neg() { return new Approximation(-this.value); }
-  pow(other) { return new Approximation(this.value ** Approximation.of(other).value); }
-  toNumber() { return this.value; }
-}
-
 function combine(left, op, right) {
-  // An Approximation on either side makes the result one
-  const a = right instanceof Approximation ? Approximation.of(left) : left;
   switch (op) {
-    case '+': return a.add(right);
-    case '-': return a.sub(right);
-    case '*': return a.mul(right);
-    case '/': return a.div(right);
-    default: return a.pow(right);
+    case '+': return left.add(right);
+    case '-': return left.sub(right);
+    case '*': return left.mul(right);
+    case '/': return left.div(right);
+    default: return left.pow(right);
   }
 }
 
 function toAnswer(value) {
   /**
-   * The number to show for a value.
-   *
-   * An exact value is rounded once, to the nearest double, so 0.1 + 0.2 shows
-   * 0.3 and 1 / 3 shows 0.3333333333333333. A value worked out with doubles
-   * (a power such as 2 ^ 0.5) shows 15 significant digits, the ones it can be
-   * sure of. A result that would look like a whole number without being one
-   * (1 + 2^-60), or that is past 2^53 and so can't be shown digit for digit,
-   * is left to the API.
+   * The number to show for a value: rounded once, to the nearest double, so
+   * 0.1 + 0.2 shows 0.3 and 1 / 3 shows 0.3333333333333333. A result that
+   * would look like a whole number without being one (1 + 2^-60, or 10^-400
+   * rounded to 0), or that is past 2^53 and so can't be shown digit for
+   * digit, is left to the API.
    */
-  const exact = value instanceof Fraction;
   const closest = value.toNumber();
-  const shown = exact ? closest : Number(closest.toPrecision(APPROXIMATE_DIGITS));
-  if (!Number.isFinite(shown) || Math.abs(shown) > Number.MAX_SAFE_INTEGER) {
+  if (!Number.isFinite(closest) || Math.abs(closest) > Number.MAX_SAFE_INTEGER) {
     throw new RangeError('Result is too large to show exactly');
   }
-  if (Number.isInteger(shown) && !(exact ? value.d === 1n : Number.isInteger(closest))) {
+  if (Number.isInteger(closest) && value.d !== 1n) {
     throw new RangeError('Result needs more digits than can be shown');
   }
-  return shown;
+  return closest;
 }
 
 // ------------------------------------------------------------- number words
@@ -228,6 +222,14 @@ function belowThousand(words) {
   return head === null || tail === null ? null : head * 100 + tail;
 }
 
+function decimalWordsToNumber(words, point) {
+  // "three point one four", "point five"
+  const decimals = words.slice(point + 1);
+  if (decimals.length === 0 || !decimals.every((w) => UNITS.has(w))) return null;
+  const whole = point === 0 ? '0' : wordsToNumber(words.slice(0, point));
+  return whole === null ? null : `${whole}.${decimals.map((w) => UNITS.get(w)).join('')}`;
+}
+
 function wordsToNumber(words) {
   /**
    * The value of number words that name a single number, as a decimal string,
@@ -243,13 +245,7 @@ function wordsToNumber(words) {
    */
   if (words.length === 0 || words.at(-1) === 'and') return null;
   const point = words.indexOf('point');
-  if (point !== -1) {
-    // "three point one four", "point five"
-    const decimals = words.slice(point + 1);
-    if (decimals.length === 0 || !decimals.every((w) => UNITS.has(w))) return null;
-    const whole = point === 0 ? '0' : wordsToNumber(words.slice(0, point));
-    return whole === null ? null : `${whole}.${decimals.map((w) => UNITS.get(w)).join('')}`;
-  }
+  if (point !== -1) return decimalWordsToNumber(words, point);
   const isAndAfterScale = (w, i) => w === 'and' && i > 0 && SCALES.has(words[i - 1]);
   if (words.some((w, i) => w === 'and' && !isAndAfterScale(w, i))) return null;
   words = words.filter((w) => w !== 'and');
@@ -275,20 +271,13 @@ function isNumberWord(word) {
 
 // ------------------------------------------------------------------ tokens
 
-function readNumberWords(text, start, tokens) {
+function collectNumberWords(text, start) {
   /**
-   * Reads a run of number words from `start` and adds its numbers to tokens.
-   *
-   * The longest number at the start of the run is taken, then the next:
-   * "twenty-five" is 25, but "ten-two" is 10 - 2 and "twenty-five-two" is
-   * 25 - 2, since a hyphen that isn't inside a number is a minus sign. Two
-   * numbers with only a space between them ("five two") are left side by
-   * side, which the parser rejects.
-   *
-   * @returns {number} Where the run ends.
+   * The run of number words from `start`, what joins them (' ' or '-'), and
+   * where the run ends.
    */
   const words = [];
-  const separators = []; // what came before each word: ' ' or '-'
+  const separators = []; // separators[i] comes after words[i]
   let i = start;
   for (;;) {
     WORD.lastIndex = i;
@@ -297,27 +286,40 @@ function readNumberWords(text, start, tokens) {
     words.push(match[0].toLowerCase());
     i = WORD.lastIndex;
     const separator = text[i];
-    if ((separator === ' ' || separator === '-') && /[a-z]/i.test(text[i + 1] ?? '')) {
-      separators.push(separator);
-      i++;
-    } else {
-      break;
-    }
+    if ((separator !== ' ' && separator !== '-') || !/[a-z]/i.test(text[i + 1] ?? '')) break;
+    separators.push(separator);
+    i++;
   }
   // The loop may have stepped past a separator into a word that isn't a number
-  if (separators.length === words.length) i--;
+  return { words, separators, end: separators.length === words.length ? i - 1 : i };
+}
 
+function readNumberWords(text, start, tokens) {
+  /**
+   * Reads a run of number words from `start` and adds its numbers to tokens.
+   *
+   * The longest number at the start of the run is taken, then the next.
+   * Words joined by a hyphen must make one number: "twenty-five" is 25, but
+   * "twenty-five-hundred" (2500, or 25 - 100?) and "ten-two" (8, or a
+   * score?) give up. Two numbers with only a space between them ("five
+   * two") are left side by side, which the parser rejects.
+   *
+   * @returns {number} Where the run ends.
+   */
+  const { words, separators, end: runEnd } = collectNumberWords(text, start);
   let at = 0;
   while (at < words.length) {
     let end = Math.min(words.length, at + MAX_NUMBER_WORDS);
     while (end > at && wordsToNumber(words.slice(at, end)) === null) end--;
     if (end === at) throw new SyntaxError(`Not a number: ${words[at]}`);
+    if (end < words.length && separators[end - 1] === '-') {
+      throw new SyntaxError('A hyphen between number words can be read two ways');
+    }
     tokens.push({ type: 'number', value: Fraction.parse(wordsToNumber(words.slice(at, end))) });
-    if (end < words.length && separators[end - 1] === '-') tokens.push({ type: '-' });
     if (tokens.length > MAX_TOKENS) throw new RangeError('Too long to answer here');
     at = end;
   }
-  return i;
+  return runEnd;
 }
 
 function readWord(text, start, tokens) {
@@ -387,9 +389,10 @@ class Parser {
    * a sign before a power ("-2^2": -4 or 4?), and a sign after an "x"
    * ("2x - 3" is algebra, not 2 * -3).
    */
+  at = 0;
+
   constructor(tokens) {
     this.tokens = tokens;
-    this.at = 0;
   }
 
   peek() { return this.tokens[this.at]?.type; }
