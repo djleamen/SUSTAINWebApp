@@ -7,6 +7,111 @@
  * Last Modified: Jan 2026
  */
 
+// Number words by role, for checking that a run of words names one number
+const UNITS = new Map(Object.entries({
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9
+}));
+const TEENS = new Map(Object.entries({
+  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15,
+  sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19
+}));
+const TENS = new Map(Object.entries({
+  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90
+}));
+const SCALES = new Map(Object.entries({
+  hundred: 100, thousand: 1e3, million: 1e6, billion: 1e9
+}));
+// A number splits into groups at these, largest first
+const LARGE_SCALES = ['billion', 'million', 'thousand'];
+
+// "x" multiplies only between two numbers ("3x4", "3 x 4", "(1+2) x 3"): not
+// in "2x + 3", which is algebra, nor after a lone 0, as in the hex number "0x10".
+const TIMES_X = /(?<=[\d)]\s*)(?<!(?<![\w.])0)x(?=\s*[\d(.])/gi;
+
+const MATH_PATTERN = new RegExp(
+  String.raw`(?:\d+|\w+)[ \t]{0,10}` +
+  String.raw`(?:\+|-|\*|\/|\^|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b` +
+  String.raw`|\bto\s+the\s+power\s+of\b` +
+  String.raw`|(?<![a-z])x(?![a-z]))` + // "3 x 4" and "3x4", but not the x in "box"
+  String.raw`[ \t]{0,10}(?:\d+|\w+)`,
+  'i'
+);
+
+function wordValue(word) {
+  return UNITS.get(word) ?? TEENS.get(word) ?? TENS.get(word) ?? SCALES.get(word);
+}
+
+function isNumberWord(token) {
+  /**
+   * True for "five", "hundred", "point", "twenty-five" and "one-hundred-and-five".
+   * A hyphen at either end, or two in a row, means it is not one word:
+   * "-two" is a minus sign and a number.
+   */
+  const parts = token.toLowerCase().split('-');
+  if (parts.includes('')) return false;
+  return parts.every((part, i) =>
+    wordValue(part) !== undefined || part === 'point' ||
+    (part === 'and' && i < parts.length - 1 && parts.slice(0, i).some((p) => SCALES.has(p)))
+  );
+}
+
+function belowHundred(words) {
+  // "five", "nineteen", "twenty", "twenty five"
+  if (words.length === 1) {
+    return UNITS.get(words[0]) ?? TEENS.get(words[0]) ?? TENS.get(words[0]) ?? null;
+  }
+  if (words.length === 2 && TENS.has(words[0]) && UNITS.has(words[1])) {
+    return TENS.get(words[0]) + UNITS.get(words[1]);
+  }
+  return null;
+}
+
+function belowThousand(words) {
+  // "five", "nineteen hundred five": one word before "hundred", and at most
+  // a number below 100 after it, so "twenty five hundred" is not read as 2500.
+  const i = words.indexOf('hundred');
+  if (i === -1) return belowHundred(words);
+  const head = i === 1 ? belowHundred(words.slice(0, 1)) : null;
+  const tail = i === words.length - 1 ? 0 : belowHundred(words.slice(i + 1));
+  return head === null || tail === null ? null : head * 100 + tail;
+}
+
+function wordsToNumber(words) {
+  /**
+   * The value of number words that name a single number, or null.
+   *
+   * "five two" and "nineteen eighty four" are not one number, so they give
+   * null rather than a sum: groups below a thousand, each followed by a
+   * smaller scale word than the one before, and only units after "point".
+   *
+   * @param {string[]} words - Lowercase number words, "and" included.
+   * @returns {number|null}
+   */
+  const point = words.indexOf('point');
+  if (point !== -1) {
+    const decimals = words.slice(point + 1); // "and" included, so "point and five" fails
+    if (decimals.length === 0 || !decimals.every((w) => UNITS.has(w))) return null;
+    const whole = point === 0 ? 0 : wordsToNumber(words.slice(0, point));
+    return whole === null ? null : Number(`${whole}.${decimals.map((w) => UNITS.get(w)).join('')}`);
+  }
+  words = words.filter((w) => w !== 'and');
+  if (words.length === 0) return null;
+  if (words.length === 1) return wordValue(words[0]) ?? null; // "thousand" included
+  let total = 0;
+  for (const scale of LARGE_SCALES) {
+    const i = words.indexOf(scale);
+    if (i !== -1) {
+      const group = belowThousand(words.slice(0, i));
+      if (group === null) return null;
+      total += group * SCALES.get(scale);
+      words = words.slice(i + 1);
+    }
+  }
+  if (words.length === 0) return total;
+  const rest = belowThousand(words);
+  return rest === null ? null : total + rest;
+}
+
 class MathOptimizer {
     constructor() {
       this.wordToOperator = {
@@ -22,19 +127,6 @@ class MathOptimizer {
         '^': '**'
       };
   
-      this.wordToNumber = {
-        'zero': 0,
-        'one': 1,
-        'two': 2,
-        'three': 3,
-        'four': 4,
-        'five': 5,
-        'six': 6,
-        'seven': 7,
-        'eight': 8,
-        'nine': 9,
-        'ten': 10
-      };
     }
   
     cleanInput(userInput) {
@@ -45,28 +137,66 @@ class MathOptimizer {
        * @returns {string} The cleaned user input string.
        */
       userInput = userInput.replace(/^(what is|what's|whats|please|can you|please tell me)\s*/i, '');
-      userInput = userInput.replace(/[^\w\s+\-*/^()]/g, '');
+      userInput = userInput.replace(/[^\w\s+\-*/^().]/g, '');
+      // Keep decimal points ("1.5"), drop sentence-ending ones ("2 plus 2.")
+      userInput = userInput.replace(/\.(?!\d)/g, '');
       userInput = userInput.replace(/\s+/g, ' ').trim();
       return userInput;
     }
   
   recognizeMath(userInput) {
     // Recognizes if the user input contains a mathematical expression
-    const mathPattern = /(?:\d+|\w+)[ \t]{0,10}(?:\+|-|\*|\/|\bplus\b|\bminus\b|\btimes\b|\bdivided\b|\bto\s+the\s+power\s+of\b|\^)[ \t]{0,10}(?:\d+|\w+)/i;
-    return mathPattern.test(userInput);
+    return MATH_PATTERN.test(userInput);
   }
 
   convertWordsToNumbers(userInput) {
       /**
        * Converts word-based numbers in the user input to their numeric equivalents.
-       * 
+       *
+       * Each run of number words is converted as a whole: word by word,
+       * "twenty five" became "20 5". "and" only continues a run after
+       * hundred, thousand, million or billion, as in "one hundred and five".
+       * A run that doesn't name one number ("five two") is left as words.
+       *
        * @param {string} userInput - The user input string with word-based numbers.
        * @returns {string} The user input string with numeric values.
        */
-      for (const [word, number] of Object.entries(this.wordToNumber)) {
-        userInput = userInput.replaceAll(new RegExp(String.raw`\b${word}\b`, 'gi'), number);
+      const tokens = userInput.split(' ').flatMap((token) =>
+        // A leading minus sign is not part of the word: "-two" -> "-", "two"
+        token.length > 1 && token[0] === '-' && isNumberWord(token.slice(1))
+          ? ['-', token.slice(1)]
+          : [token]
+      );
+      const result = [];
+      let run = [];
+      const flush = () => {
+        const trailing = [];
+        while (run.length > 0 && run.at(-1).toLowerCase() === 'and') {
+          trailing.unshift(run.pop());
+        }
+        const words = run.join(' ').toLowerCase().replaceAll('-', ' ').split(' ').filter(Boolean);
+        // A lone "point" is not a number: "what's the point" is not math
+        const value = words.some((w) => w !== 'point') ? wordsToNumber(words) : null;
+        if (value === null) {
+          result.push(...run);
+        } else {
+          result.push(String(value));
+        }
+        result.push(...trailing);
+        run = [];
+      };
+      for (const token of tokens) {
+        const continuesNumber = token.toLowerCase() === 'and' &&
+          run.some((t) => t.toLowerCase().split('-').some((p) => SCALES.has(p)));
+        if (isNumberWord(token) || continuesNumber) {
+          run.push(token);
+        } else {
+          flush();
+          result.push(token);
+        }
       }
-      return userInput;
+      flush();
+      return result.join(' ');
     }
   
     convertOps(userInput) {
@@ -77,10 +207,12 @@ class MathOptimizer {
        * @returns {string} The user input string with symbolic operators.
        */
       for (const [word, operator] of Object.entries(this.wordToOperator)) {
-        if (word !== 'to the power of' && word !== '^') {
-          userInput = userInput.replaceAll(new RegExp(String.raw`\b${word}\b`, 'gi'), operator);
+        if (!['to the power of', '^', 'x', 'X'].includes(word)) {
+          // Whole words only: "over" but not the one in "moreover"
+          userInput = userInput.replaceAll(new RegExp(String.raw`(?<![a-z])${word}(?![a-z])`, 'gi'), operator);
         }
       }
+      userInput = userInput.replaceAll(TIMES_X, '*');
       // Convert power operators last
       userInput = userInput.replaceAll(/\bto the power of\b/gi, '**');
       userInput = userInput.replaceAll('^', '**');
@@ -114,12 +246,12 @@ class MathOptimizer {
        * @returns {number} The result of the evaluated expression.
        * @throws Will throw an error if the expression contains invalid characters or patterns.
        */
-      // Remove all spaces and validate the expression contains only allowed characters
-      const cleanExpression = expression.replace(/\s/g, '');
-      
-      // Strict validation: only allow digits, operators, parentheses, and decimal points
-      // Ensure no consecutive operators (except for negative numbers)
-      if (!/^[\d+\-*/().]+$/.test(cleanExpression)) {
+      // Keep the spaces: removing them turned "5 2" into 52 and "2 * * 3" into 2**3.
+      // Drop leading zeros, which strict mode rejects as octal: "007" -> "7".
+      const cleanExpression = expression.trim().replaceAll(/(?<![\d.])0+(?=\d)/g, '');
+
+      // Strict validation: only allow digits, operators, parentheses, decimal points and spaces
+      if (!/^[\d+\-*/().\s]+$/.test(cleanExpression)) {
         throw new Error("Invalid characters in expression");
       }
 
@@ -170,8 +302,13 @@ class MathOptimizer {
         if (!Number.isFinite(result)) {
           throw new TypeError("Result is not a valid number");
         }
-        
-        return result;
+        // Past 2^53 a number is only approximate: 3^40 would show as ...929000
+        if (Number.isInteger(result) && !Number.isSafeInteger(result)) {
+          throw new RangeError("Result is too large to show exactly");
+        }
+
+        // Round off floating-point noise: 0.1 + 0.2 shows as 0.3, not 0.30000000000000004
+        return Number.isInteger(result) ? result : Number(result.toPrecision(15));
       } catch (evaluationError) {
         // Re-throw with a more specific error message
         throw new Error(`Invalid mathematical expression: ${evaluationError.message}`, { cause: evaluationError });
