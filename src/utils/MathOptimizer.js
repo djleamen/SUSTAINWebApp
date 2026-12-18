@@ -26,14 +26,17 @@ const LARGE_SCALES = ['billion', 'million', 'thousand'];
 
 // "x" multiplies only between two numbers ("3x4", "3 x 4", "(1+2) x 3"): not
 // in "2x + 3", which is algebra, nor after a lone 0, as in the hex number "0x10".
-const TIMES_X = /(?<=[\d)]\s*)(?<!(?<![\w.])0)x(?=\s*[\d(.])/gi;
+// cleanInput leaves at most one space between words.
+const TIMES_X = /x(?<=[\d)] ?x)(?<!(?<![\w.])0x)(?= ?[\d(.])/gi;
 
+// A character, an operator, then another character. One character on each side
+// finds the same inputs as a whole word would, without the backtracking.
+// "x" counts only outside a word: "3 x 4" and "3x4", but not the x in "box".
 const MATH_PATTERN = new RegExp(
-  String.raw`(?:\d+|\w+)[ \t]{0,10}` +
-  String.raw`(?:\+|-|\*|\/|\^|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b` +
-  String.raw`|\bto\s+the\s+power\s+of\b` +
-  String.raw`|(?<![a-z])x(?![a-z]))` + // "3 x 4" and "3x4", but not the x in "box"
-  String.raw`[ \t]{0,10}(?:\d+|\w+)`,
+  String.raw`\w[ \t]{0,10}` +
+  String.raw`(?:[+\-*/^]|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b` +
+  String.raw`|\bto\s+the\s+power\s+of\b|(?<![a-z])x(?![a-z]))` +
+  String.raw`[ \t]{0,10}\w`,
   'i'
 );
 
@@ -76,6 +79,14 @@ function belowThousand(words) {
   return head === null || tail === null ? null : head * 100 + tail;
 }
 
+function decimalWordsToNumber(words, point) {
+  // "three point one four", "point five": only units after "point"
+  const decimals = words.slice(point + 1); // "and" included, so "point and five" fails
+  if (decimals.length === 0 || !decimals.every((w) => UNITS.has(w))) return null;
+  const whole = point === 0 ? 0 : wordsToNumber(words.slice(0, point));
+  return whole === null ? null : Number(`${whole}.${decimals.map((w) => UNITS.get(w)).join('')}`);
+}
+
 function wordsToNumber(words) {
   /**
    * The value of number words that name a single number, or null.
@@ -88,12 +99,7 @@ function wordsToNumber(words) {
    * @returns {number|null}
    */
   const point = words.indexOf('point');
-  if (point !== -1) {
-    const decimals = words.slice(point + 1); // "and" included, so "point and five" fails
-    if (decimals.length === 0 || !decimals.every((w) => UNITS.has(w))) return null;
-    const whole = point === 0 ? 0 : wordsToNumber(words.slice(0, point));
-    return whole === null ? null : Number(`${whole}.${decimals.map((w) => UNITS.get(w)).join('')}`);
-  }
+  if (point !== -1) return decimalWordsToNumber(words, point);
   words = words.filter((w) => w !== 'and');
   if (words.length === 0) return null;
   if (words.length === 1) return wordValue(words[0]) ?? null; // "thousand" included
@@ -110,6 +116,16 @@ function wordsToNumber(words) {
   if (words.length === 0) return total;
   const rest = belowThousand(words);
   return rest === null ? null : total + rest;
+}
+
+function hasBalancedParentheses(expression) {
+  let depth = 0;
+  for (const char of expression) {
+    if (char === '(') depth++;
+    if (char === ')') depth--;
+    if (depth < 0) return false;
+  }
+  return depth === 0;
 }
 
 class MathOptimizer {
@@ -209,7 +225,7 @@ class MathOptimizer {
       for (const [word, operator] of Object.entries(this.wordToOperator)) {
         if (!['to the power of', '^', 'x', 'X'].includes(word)) {
           // Whole words only: "over" but not the one in "moreover"
-          userInput = userInput.replaceAll(new RegExp(String.raw`(?<![a-z])${word}(?![a-z])`, 'gi'), operator);
+          userInput = userInput.replaceAll(new RegExp(`(?<![a-z])${word}(?![a-z])`, 'gi'), operator);
         }
       }
       userInput = userInput.replaceAll(TIMES_X, '*');
@@ -278,16 +294,7 @@ class MathOptimizer {
         }
       }
 
-      // Validate balanced parentheses
-      let parenCount = 0;
-      for (const char of cleanExpression) {
-        if (char === '(') parenCount++;
-        if (char === ')') parenCount--;
-        if (parenCount < 0) {
-          throw new Error("Unbalanced parentheses");
-        }
-      }
-      if (parenCount !== 0) {
+      if (!hasBalancedParentheses(cleanExpression)) {
         throw new Error("Unbalanced parentheses");
       }
 
