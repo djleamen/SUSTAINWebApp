@@ -125,24 +125,26 @@ class Fraction {
   div(other) { return new Fraction(this.n * other.d, this.d * other.n); }
   neg() { return new Fraction(-this.n, this.d); }
 
+  root(k) {
+    // The k-th root, when it is a fraction too: 4 and 0.25 have whole square roots
+    const n = this.n < 0n ? null : integerRoot(this.n, k);
+    const d = integerRoot(this.d, k);
+    if (n === null || d === null) throw new RangeError('No exact answer');
+    return new Fraction(n, d);
+  }
+
   pow(exponent) {
     // Exact for a whole exponent, and for a fraction p/q when the q-th root is
     // whole, as in 4 ^ 0.5 or 27 ^ (2/3). Anything else, such as 2 ^ 0.5, has
     // no exact answer and gives up.
-    let base = this;
-    if (exponent.d !== 1n) {
-      const n = this.n < 0n ? null : integerRoot(this.n, exponent.d);
-      const d = integerRoot(this.d, exponent.d);
-      if (n === null || d === null) throw new RangeError('No exact answer');
-      base = new Fraction(n, d);
-    }
+    if (exponent.d !== 1n) return this.root(exponent.d).pow(new Fraction(exponent.n));
     const k = exponent.n < 0n ? -exponent.n : exponent.n;
     // n ** k has at least k * (bitLength(n) - 1) bits; 0, 1 and -1 stay small
-    if (BigInt(Math.max(bitLength(base.n), bitLength(base.d)) - 1) * k > BigInt(MAX_BITS)) {
+    if (BigInt(Math.max(bitLength(this.n), bitLength(this.d)) - 1) * k > BigInt(MAX_BITS)) {
       throw new RangeError('Result is too large to show exactly');
     }
-    const n = base.n ** k;
-    const d = base.d ** k;
+    const n = this.n ** k;
+    const d = this.d ** k;
     return exponent.n < 0n ? new Fraction(d, n) : new Fraction(n, d);
   }
 
