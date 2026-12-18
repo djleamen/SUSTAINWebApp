@@ -28,19 +28,19 @@ const LARGE_SCALES = ['billion', 'million', 'thousand'];
 // cleanInput leaves at most one space between words.
 const SIGN_OFF = /(?:^| )(?:x+|(?:xo)+x?|thanks|thank you|thx|ty|ta|cheers|please|pls|plz|luv|love|mate|hun|babe)$/i;
 
-// "x" multiplies only between two numbers ("3x4", "3 x 4", "(1+2) x 3"): not
-// in "2x + 3", which is algebra, nor after a lone 0, as in the hex number "0x10".
-// cleanInput leaves at most one space between words.
-const TIMES_X = /x(?<=[\d)] ?x)(?<!(?<![\w.])0x)(?= ?[\d(.])/gi;
+// An "x" right after a number or ")" and right before one; cleanInput leaves
+// at most one space between words. See timesX for the hex case.
+const TIMES_X = /([\d)])( ?)x(?= ?[\d(.])/gi;
 
 // A character, an operator, then another character. One character on each side
-// finds the same inputs as a whole word would, without the backtracking.
+// finds the same inputs as a whole word would, without the backtracking. The
+// right operand may start with a sign, "(" or "." ("2 plus -3", "2 times (3)").
 // "x" counts only outside a word: "3 x 4" and "3x4", but not the x in "box".
 const MATH_PATTERN = new RegExp(
-  String.raw`\w[ \t]{0,10}` +
+  String.raw`[\w).][ \t]{0,10}` +
   String.raw`(?:\*\*|[+\-*/^]|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b` +
   String.raw`|\bto\s+the\s+power\s+of\b|(?<![a-z])x(?![a-z]))` +
-  String.raw`[ \t]{0,10}\w`,
+  String.raw`[ \t]{0,10}[-+(.]{0,3}\w`,
   'i'
 );
 
@@ -122,12 +122,33 @@ function wordsToNumber(words) {
   return rest === null ? null : total + rest;
 }
 
-function removeFloatNoise(result) {
-  // 0.1 + 0.2 shows as 0.3, not 0.30000000000000004. Only a difference of a
-  // few units in the last place is noise: 100000000000000.5 stays as it is.
+function significantDigits(literal) {
+  return literal.replace('.', '').replace(/^0+/, '').length;
+}
+
+function removeFloatNoise(result, expression) {
+  /**
+   * 0.1 + 0.2 shows as 0.3, not 0.30000000000000004.
+   *
+   * A double holds any number of up to 15 significant digits exactly, so when
+   * every number given has at most 15, digits past the 15th that differ by one
+   * unit in the last place are floating-point error. Otherwise they may be real
+   * (100000000000000.5, 1000000000000001 / 2) and the result stays as it is.
+   */
   if (Number.isInteger(result)) return result;
+  const literals = expression.match(/[\d.]+/g) ?? [];
+  if (literals.some((literal) => significantDigits(literal) > 15)) return result;
   const rounded = Number(result.toPrecision(15));
-  return Math.abs(rounded - result) <= Math.abs(result) * Number.EPSILON * 4 ? rounded : result;
+  const ulp = 2 ** Math.floor(Math.log2(Math.abs(result))) * Number.EPSILON;
+  return Math.abs(rounded - result) <= ulp ? rounded : result;
+}
+
+function timesX(match, before, space, offset, text) {
+  // "x" multiplies only between two numbers ("3x4", "3 x 4", "(1+2) x 3"): not
+  // in "2x + 3", which is algebra, nor after a lone 0, as in the hex number "0x10".
+  const partOfNumber = offset > 0 && /[\w.]/.test(text[offset - 1]);
+  if (before === '0' && space === '' && !partOfNumber) return match;
+  return `${before}${space}*`;
 }
 
 function hasBalancedParentheses(expression) {
@@ -247,7 +268,7 @@ class MathOptimizer {
           userInput = userInput.replaceAll(new RegExp(`(?<![a-z])${word}(?![a-z])`, 'gi'), operator);
         }
       }
-      userInput = userInput.replaceAll(TIMES_X, '*');
+      userInput = userInput.replaceAll(TIMES_X, timesX);
       // Convert power operators last
       userInput = userInput.replaceAll(/\bto the power of\b/gi, '**');
       userInput = userInput.replaceAll('^', '**');
@@ -337,7 +358,7 @@ class MathOptimizer {
           throw new RangeError("Result is too large to show exactly");
         }
 
-        return removeFloatNoise(result);
+        return removeFloatNoise(result, cleanExpression);
       } catch (evaluationError) {
         // Re-throw with a more specific error message
         throw new Error(`Invalid mathematical expression: ${evaluationError.message}`, { cause: evaluationError });

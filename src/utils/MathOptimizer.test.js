@@ -43,6 +43,9 @@ describe('MathOptimizer decimals and number words', () => {
     // Only floating-point noise is rounded off, not real digits
     expect(optimizer.solveMath('100000000000000.5 plus 0')).toBe(100000000000000.5);
     expect(optimizer.solveMath('123456789012345.5 plus 0')).toBe(123456789012345.5);
+    expect(optimizer.solveMath('1000000000000000.5 plus 0')).toBe(1000000000000000.5);
+    expect(optimizer.solveMath('1000000000000001 divided by 2')).toBe(500000000000000.5);
+    expect(optimizer.solveMath('0.12345678901234568 plus 0')).toBe(0.12345678901234568);
   });
 
   test.each([
@@ -71,7 +74,12 @@ describe('MathOptimizer decimals and number words', () => {
     ['2 plus 2 xx', 4],
     ['what is 10 over 4 please', 2.5],
     ['5 minus 3. cheers mate xoxo', 2],
-    ['two plus two thank you', 4]
+    ['two plus two thank you', 4],
+    // An operand that starts with a sign, "(" or "."
+    ['2 plus -3', -1],
+    ['2 + .5', 2.5],
+    ['2 times (3)', 6],
+    ['(2) times 3', 6]
   ])('recognizes and solves %j', (input, expected) => {
     expect(optimizer.recognizeMath(input)).toBe(true);
     expect(optimizer.solveMath(input)).toBe(expected);
