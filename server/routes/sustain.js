@@ -185,6 +185,38 @@ const MODEL_ENERGY_CONSUMPTION = {
   'gpt-4o': 0.000003,
 };
 
+const ALLOWED_MODELS = ['gpt-3.5-turbo', 'gpt-4o'];
+
+// Check the request body. Returns { error } for a request to refuse, or the
+// trimmed input and the model to use.
+const readRequest = (body) => {
+  // Express 5 leaves req.body undefined when the request has no JSON body
+  const { userInput, model } = body ?? {};
+  if (!userInput || typeof userInput !== 'string') {
+    return { error: "Invalid input: userInput is required and must be a string" };
+  }
+  const input = userInput.trim();
+  if (input.length > MAX_INPUT_LENGTH) {
+    return { error: `Invalid input: userInput must be at most ${MAX_INPUT_LENGTH} characters` };
+  }
+  return { input, model: model && ALLOWED_MODELS.includes(model) ? model : 'gpt-3.5-turbo' };
+};
+
+// Apply contractions and drop the stopword phrases. Returns the optimized
+// prompt, the word counts before and after, and the percentage saved.
+const optimizePrompt = (input) => {
+  let optimizedInput = applyContractions(input);
+  if (phrasesToRemove.length > 0) {
+    const regex = new RegExp(`\\b(${phrasesToRemove.map(escapeRegex).join("|")})\\b`, 'gi');
+    optimizedInput = optimizedInput.replace(regex, '').trim();
+  }
+  const wordsBefore = countWords(input);
+  const wordsAfter = countWords(optimizedInput);
+  // Guard against an empty original to avoid NaN
+  const savings = wordsBefore > 0 ? ((wordsBefore - wordsAfter) / wordsBefore) * 100 : 0;
+  return { optimizedInput, wordsBefore, wordsAfter, percentageSaved: Number(savings.toFixed(2)) };
+};
+
 router.post('/', async (req, res) => {
   /**
    * POST /sustain
@@ -194,29 +226,11 @@ router.post('/', async (req, res) => {
    * @param {Object} res - Express response object.
    */
   try {
-    // Express 5 leaves req.body undefined when the request has no JSON body
-    const { userInput, model } = req.body ?? {};
-
-    // Input validation
-    if (!userInput || typeof userInput !== 'string') {
-      return res.status(400).json({ 
-        error: "Invalid input: userInput is required and must be a string",
-        percentageSaved: 0 
-      });
+    const request = readRequest(req.body);
+    if (request.error) {
+      return res.status(400).json({ error: request.error, percentageSaved: 0 });
     }
-
-    // Sanitize input to prevent injection attacks
-    const sanitizedInput = userInput.trim();
-    if (sanitizedInput.length > MAX_INPUT_LENGTH) {
-      return res.status(400).json({
-        error: `Invalid input: userInput must be at most ${MAX_INPUT_LENGTH} characters`,
-        percentageSaved: 0
-      });
-    }
-
-    // Validate model if provided
-    const allowedModels = ['gpt-3.5-turbo', 'gpt-4o'];
-    const selectedModel = model && allowedModels.includes(model) ? model : 'gpt-3.5-turbo';
+    const { input: sanitizedInput, model: selectedModel } = request;
 
     // Predefined response for "What is SUSTAIN?"
     if (sanitizedInput.toLowerCase() === "what is sustain?") {
@@ -234,28 +248,12 @@ router.post('/', async (req, res) => {
         percentageSaved: 100 // Assuming 100% token savings for math optimizations
       });
     }
-    const originalInputLength = countWords(sanitizedInput);
-    let optimizedInput = sanitizedInput;
-
-    // Apply contractions and replacements
-    optimizedInput = applyContractions(optimizedInput);
-
-    // Remove stopwords if `phrasesToRemove` is not empty
-    if (phrasesToRemove.length > 0) {
-      const safePhrases = phrasesToRemove.map(escapeRegex);
-      if (safePhrases.length > 0) {
-        const regex = new RegExp(`\\b(${safePhrases.join("|")})\\b`, 'gi');
-        optimizedInput = optimizedInput.replace(regex, '').trim();
-      }
-    }
-
-    const optimizedInputLength = countWords(optimizedInput);
-
-    // Estimate token savings (guard against an empty original to avoid NaN)
-    const inputSavings = originalInputLength > 0
-      ? ((originalInputLength - optimizedInputLength) / originalInputLength) * 100
-      : 0;
-    const totalSavings = Number(inputSavings.toFixed(2));
+    const {
+      optimizedInput,
+      wordsBefore: originalInputLength,
+      wordsAfter: optimizedInputLength,
+      percentageSaved: totalSavings,
+    } = optimizePrompt(sanitizedInput);
 
     // Determine energy consumption per token for the selected model
     const energyPerToken = MODEL_ENERGY_CONSUMPTION[selectedModel] || MODEL_ENERGY_CONSUMPTION['gpt-3.5-turbo'];

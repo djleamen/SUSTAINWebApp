@@ -82,7 +82,9 @@ const App = () => {
      * 
      * @param {string} userInput - The user's input message.
      */
-    log(`User sent message: ${userInput}`);
+    // Log sizes, not text: the logger keeps entries in localStorage, and a
+    // conversation shouldn't stay on the device after Clear Chat.
+    log(`User sent a message (${userInput.length} characters)`);
     const generation = chatGenerationRef.current;
     const clearedSinceSent = () => generation !== chatGenerationRef.current;
   
@@ -161,7 +163,7 @@ const App = () => {
       setTotalPercentageSaved(prevTotal => prevTotal + percentageSaved);
       setMessageCount(prevCount => prevCount + 1);
   
-      log(`SUSTAIN responded: "${responseText}", Tokens saved: ${percentageSaved}%`);
+      log(`SUSTAIN responded (${String(responseText).length} characters), tokens saved: ${percentageSaved}%`);
     } catch (error) {
       logError(error);
       console.error('Error sending message:', error);
