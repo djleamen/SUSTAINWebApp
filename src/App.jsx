@@ -134,7 +134,8 @@ const App = () => {
       const { responseText, percentageSaved } = data;
   
       if (!responseText || typeof percentageSaved !== "number") {
-        console.error("Unexpected API response format:", data);
+        // Log only what was wrong: the response itself may hold the conversation.
+        console.error("Unexpected API response format: expected responseText and a numeric percentageSaved");
         setMessages(prevMessages => [
           ...prevMessages,
           { sender: 'SUSTAIN', text: 'Sorry, I encountered an error processing your request.', percentageSaved: 0 }
