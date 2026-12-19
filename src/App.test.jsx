@@ -162,3 +162,24 @@ test('a message over 1000 characters is not sent, but a long sum is still answer
     globalThis.fetch = originals.fetch;
   }
 });
+
+test("the stored logs don't keep the conversation", async () => {
+  localStorage.clear();
+  originals.fetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({ responseText: 'the moon is made of cheese', percentageSaved: 10 }),
+  });
+  try {
+    act(() => root.render(<App />));
+    await send('tell me my secret plan');
+    expect(chatText()).toContain('the moon is made of cheese');
+    const stored = localStorage.getItem('appLogs');
+    expect(stored).toContain('User sent a message (22 characters)');
+    expect(stored).toContain('SUSTAIN responded (26 characters)');
+    expect(stored).not.toContain('secret');
+    expect(stored).not.toContain('cheese');
+  } finally {
+    globalThis.fetch = originals.fetch;
+  }
+});

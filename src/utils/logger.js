@@ -10,6 +10,11 @@
 // unbounded and eventually throw when it hits the quota.
 const MAX_LOGS = 500;
 
+// Entries that older versions wrote with the chat text in them. They are
+// dropped the next time the store is written, so a conversation doesn't stay
+// on the device after Clear Chat.
+const OLD_CHAT_ENTRY = / - INFO - (User sent message: |SUSTAIN responded: ")/;
+
 const readStoredLogs = () => {
   /**
    * Safely reads the persisted log array from localStorage.
@@ -25,7 +30,8 @@ const readStoredLogs = () => {
     if (!Array.isArray(stored)) {
       return [];
     }
-    return stored.length > MAX_LOGS ? stored.slice(-MAX_LOGS) : stored;
+    const kept = stored.filter((entry) => !OLD_CHAT_ENTRY.test(entry));
+    return kept.length > MAX_LOGS ? kept.slice(-MAX_LOGS) : kept;
   } catch {
     // Corrupt/non-JSON value in storage - start fresh rather than throwing.
     return [];
