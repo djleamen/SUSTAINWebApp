@@ -39,10 +39,10 @@ const App = () => {
   const [darkMode, setDarkMode] = useState(false);
   const [model, setModel] = useState('gpt-3.5-turbo'); // should update model default here... is 3.5-turbo still available?
   const [isMobile, setIsMobile] = useState(false);
-  // The React build and the Express API deploy together as a single Azure Web
-  // App, so the API is same-origin in production (an empty base yields relative
-  // paths). Override with REACT_APP_API_BASE_URL for local development, e.g.
-  // http://localhost:8080 when running the CRA dev server against the backend.
+  // Where the Express API runs, set at build time. Empty means the same origin
+  // as the page. The Azure deployment builds the front end on its own and sets
+  // this to the backend's address; for local development use
+  // http://localhost:8080, the backend's default port.
   const API_BASE_URL = import.meta.env.REACT_APP_API_BASE_URL || '';
 
   const mathOptimizer = new MathOptimizer(); 

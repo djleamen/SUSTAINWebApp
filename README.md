@@ -46,7 +46,7 @@ SUSTAIN is a powerful, straight-to-the-point professional AI assistant.
 - Track token savings and display eco-friendly metrics to users.
 - Example:
   - Token savings: 50%
-  - You have saved: 0.0023 kWh of power and 0.0009 metric tons of CO₂ emissions
+  - You have saved: 0.0023 kWh of power and 0.0009 kg of CO₂ emissions
 
 ### **4. Hosted on Microsoft Azure**
 - Leverages Azure's infrastructure ensuring reliable, secure, and scalable performance.

@@ -1,14 +1,20 @@
-All of the updated SUSTAIN files can be found in this repository, minus dependencies for deploying on Azure,
+All of the updated SUSTAIN files can be found in this repository, minus the files for deploying on Azure,
 which are kept in the private repository. See missing files here (shouldn't make an impact if testing locally!)
 
-Folders and files missing:
-    .github/workflows > main_sustain-app.yml (builds and deploys Node.js app to to Azure Web App)
-    build (static build files)
-    node_modules (install by running `npm install`)
-    public
-        web.config (for React Routes)
+Files kept in the private repository:
+    .github
+        workflows > main_sustain-app.yml (builds the front end and deploys it to an Azure Web App,
+            setting REACT_APP_API_BASE_URL to the backend's address)
+        copilot-instructions.md (notes for GitHub Copilot, including how the app is deployed)
+    ReadBeforeDeploying.md (how to deploy the backend and the front end)
     server
-        .azure (azure config)
-        node_modules (install by running `npm install`)
-        package-lock.json (backend run)
-        package.json (backend run)
+        package.json (the backend's own dependencies, which Azure installs when it is deployed on its own)
+        package-lock.json
+
+Not committed in either repository (create them locally):
+    build (static build files: run `npm run build`)
+    node_modules (run `npm install`)
+    server/.azure (Azure CLI config)
+
+To run the backend locally, run `npm install` and then `node server/app.js` (port 8080), and set
+REACT_APP_API_BASE_URL=http://localhost:8080 for the front end (see .env.example).

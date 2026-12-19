@@ -11,7 +11,11 @@ logs/
 .env.local
 .env.production
 .env.development
+build/
 /dist
 
-node_modules
-build
+node_modules/
+
+server/node_modules/
+
+server/.azure/config
