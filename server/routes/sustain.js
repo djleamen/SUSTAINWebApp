@@ -185,7 +185,7 @@ const MODEL_ENERGY_CONSUMPTION = {
   'gpt-4o': 0.000003,
 };
 
-const ALLOWED_MODELS = ['gpt-3.5-turbo', 'gpt-4o'];
+const ALLOWED_MODELS = new Set(['gpt-3.5-turbo', 'gpt-4o']);
 
 // Check the request body. Returns { error } for a request to refuse, or the
 // trimmed input and the model to use.
@@ -199,7 +199,7 @@ const readRequest = (body) => {
   if (input.length > MAX_INPUT_LENGTH) {
     return { error: `Invalid input: userInput must be at most ${MAX_INPUT_LENGTH} characters` };
   }
-  return { input, model: model && ALLOWED_MODELS.includes(model) ? model : 'gpt-3.5-turbo' };
+  return { input, model: model && ALLOWED_MODELS.has(model) ? model : 'gpt-3.5-turbo' };
 };
 
 // Apply contractions and drop the stopword phrases. Returns the optimized
@@ -207,7 +207,7 @@ const readRequest = (body) => {
 const optimizePrompt = (input) => {
   let optimizedInput = applyContractions(input);
   if (phrasesToRemove.length > 0) {
-    const regex = new RegExp(`\\b(${phrasesToRemove.map(escapeRegex).join("|")})\\b`, 'gi');
+    const regex = new RegExp(String.raw`\b(${phrasesToRemove.map(escapeRegex).join("|")})\b`, 'gi');
     optimizedInput = optimizedInput.replace(regex, '').trim();
   }
   const wordsBefore = countWords(input);
