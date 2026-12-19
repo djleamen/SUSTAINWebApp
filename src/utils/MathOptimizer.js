@@ -54,13 +54,13 @@ const KISSES = /^(?:x+|(?:xo)+x?)$/i;
 
 // A character, an operator, then another character. One character on each side
 // finds the same inputs as a whole word would, without the backtracking. The
-// right operand may start with a sign, "(" or "." ("2 plus -3", "2 times (3)").
+// right operand may start with a sign, "(" or "." ("2 plus -3", "2 times ( 3 )").
 // "x" counts only outside a word: "3 x 4" and "3x4", but not the x in "box".
 const MATH_PATTERN = new RegExp(
   String.raw`[\w).][ \t]{0,10}` +
   String.raw`(?:\*\*|[+\-*/^]|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b` +
   String.raw`|\bto\s+the\s+power\s+of\b|(?<![a-z])x(?![a-z]))` +
-  String.raw`[ \t]{0,10}[-+(.]{0,3}\w`,
+  String.raw`[ \t]{0,10}(?:[-+(.][ \t]?){0,3}\w`,
   'i'
 );
 
@@ -78,6 +78,9 @@ const DIGIT_OR_WORD = /\d|[a-z]+/gi;
 // The lookbehind starts a match only at the start of a word, so a long run of
 // letters is read once rather than once per letter
 const EXCLAMATION = /(?<![a-z])([a-z]+)!/gi;
+// A "!" after a number word or "x" may be a factorial ("four!", "2 x! 3"),
+// so it stays, and the question goes to the API
+const isFactorialOf = (word) => word.toLowerCase() === 'x' || wordValue(word.toLowerCase()) !== undefined;
 
 // Limits that keep a long or huge question from tying up the page; past them
 // the question goes to the API.
@@ -203,14 +206,19 @@ function toAnswer(value) {
    * The number to show for a value: rounded once, to the nearest double, so
    * 0.1 + 0.2 shows 0.3 and 1 / 3 shows 0.3333333333333333. A result that
    * would look like a whole number without being one (1 + 2^-60, or 10^-400
-   * rounded to 0), or that is past 2^53 and so can't be shown digit for
-   * digit, is left to the API.
+   * rounded to 0), that would end in a made-up ".5" (past 2^51), or that is
+   * past 2^53 and so can't be shown digit for digit, is left to the API.
    */
   const closest = value.toNumber();
   if (!Number.isFinite(closest) || Math.abs(closest) > Number.MAX_SAFE_INTEGER) {
     throw new RangeError('Result is too large to show exactly');
   }
   if (Number.isInteger(closest) && value.d !== 1n) {
+    throw new RangeError('Result needs more digits than can be shown');
+  }
+  // From 2^51 up a double holds nothing finer than a half, so 9007199254740991
+  // over 3 would show as 3002399751580330.5. Only an exact half is shown there.
+  if (Math.abs(closest) >= 2 ** 51 && value.d !== 1n && value.d !== 2n) {
     throw new RangeError('Result needs more digits than can be shown');
   }
   return closest;
@@ -329,19 +337,33 @@ function collectNumberWords(text, start) {
   return { words, separators, end: separators.length === words.length ? i - 1 : i };
 }
 
+function hyphenJoins(left, right) {
+  // A hyphen joins tens to a unit ("twenty-five"), comes before a scale
+  // ("one-hundred") or next to "and" or "point" ("one-hundred-and-five").
+  // Anywhere else it can be read two ways: "one hundred-two" is 102, or 100 - 2.
+  return (TENS.has(left) && UNITS.get(right) > 0) || SCALES.has(right)
+    || ['and', 'point'].includes(left) || ['and', 'point'].includes(right);
+}
+
 function readNumberWords(text, start, tokens) {
   /**
    * Reads a run of number words from `start` and adds its numbers to tokens.
    *
    * The longest number at the start of the run is taken, then the next.
-   * Words joined by a hyphen must make one number: "twenty-five" is 25, but
-   * "twenty-five-hundred" (2500, or 25 - 100?) and "ten-two" (8, or a
-   * score?) give up. Two numbers with only a space between them ("five
+   * Words joined by a hyphen must make one number, in a way hyphens are
+   * written ("twenty-five", "one-hundred-and-five"): "twenty-five-hundred"
+   * (2500, or 25 - 100?), "one hundred-two" (102, or 100 - 2?) and "ten-two"
+   * (8, or a score?) give up. Two numbers with only a space between them ("five
    * two") are left side by side, which the parser rejects.
    *
    * @returns {number} Where the run ends.
    */
   const { words, separators, end: runEnd } = collectNumberWords(text, start);
+  for (let k = 0; k + 1 < words.length; k++) {
+    if (separators[k] === '-' && !hyphenJoins(words[k], words[k + 1])) {
+      throw new SyntaxError('A hyphen between number words can be read two ways');
+    }
+  }
   let at = 0;
   while (at < words.length) {
     let end = Math.min(words.length, at + MAX_NUMBER_WORDS);
@@ -497,9 +519,10 @@ class Parser {
 
 // ---------------------------------------------------------------- sign-offs
 
-function withoutEndPeriods(word) {
+function withoutEndMarks(word) {
+  // "thanks...", and "x!" (a kiss, once it is known not to follow a number)
   let end = word.length;
-  while (end > 0 && word[end - 1] === '.') end--;
+  while (end > 0 && (word[end - 1] === '.' || word[end - 1] === '!')) end--;
   return word.slice(0, end);
 }
 
@@ -525,7 +548,7 @@ function removeSignOffs(text) {
   const words = text.split(' ');
   while (words.length > 0) {
     const word = words.at(-1);
-    const bare = withoutEndPeriods(word);
+    const bare = withoutEndMarks(word);
     if (word === ',' || word === '.' || (bare !== '' && isSignOff(words, bare))) {
       words.pop();
     } else if (words.length > 1 && `${words.at(-2)} ${bare}`.toLowerCase() === 'thank you') {
@@ -559,8 +582,7 @@ class MathOptimizer {
     // the API: "2 * (3, -4)", "6 over 3%", "[2+3]*4", "√9 plus 1" and
     // "1 + 2x = 7" mean something else without it.
     userInput = dropFinalQuestionMarks(userInput.replace(QUESTION_PUNCTUATION, ' , '));
-    userInput = userInput.replace(EXCLAMATION, (match, word) =>
-      (wordValue(word.toLowerCase()) === undefined ? `${word} ` : match));
+    userInput = userInput.replace(EXCLAMATION, (match, word) => (isFactorialOf(word) ? match : `${word} `));
     userInput = userInput.replace(/\s+/g, ' ').trim();
     // Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
     // Any other period stays, so "1..2" and "0.999..." go to the API.
