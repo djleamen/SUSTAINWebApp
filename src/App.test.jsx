@@ -139,3 +139,26 @@ test('a reply that arrives after Clear Chat is dropped', async () => {
     globalThis.fetch = originals.fetch;
   }
 });
+
+test('a message over 1000 characters is not sent, but a long sum is still answered here', async () => {
+  let calls = 0;
+  originals.fetch = globalThis.fetch;
+  globalThis.fetch = () => {
+    calls += 1;
+    return new Promise(() => {});
+  };
+  try {
+    act(() => root.render(<App />));
+    await send('a'.repeat(1001));
+    expect(calls).toBe(0);
+    expect(chatText()).toContain('That message is too long: SUSTAIN takes up to 1000 characters.');
+
+    // 1207 characters, but a sum the browser works out itself
+    const long = '1'.repeat(600);
+    await send(`${long} minus ${long}`);
+    expect(calls).toBe(0);
+    expect(chatText()).toContain('Math detected! Result: 0');
+  } finally {
+    globalThis.fetch = originals.fetch;
+  }
+});

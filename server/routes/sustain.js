@@ -52,6 +52,9 @@ fs.readFile(phrasesFilePath, 'utf8', (err, data) => {
 // Constants for CO₂ calculation
 const ENERGY_PER_TOKEN = 0.000002; // kWh per token
 const CO2_PER_KWH = 0.4; // kg CO₂ per kWh
+// The longest message the route takes, after trimming; a longer one is
+// refused rather than cut short, which would change the question
+const MAX_INPUT_LENGTH = 1000;
 
 // Cap on response length, configurable via environment.
 // 50 was too tight and truncated replies mid-sentence (SUSTAIN#24).
@@ -124,43 +127,56 @@ const applyContractions = (text) => {
 const isMathOptimization = (input) => {
   /**
    * Checks if the input is a simple math expression and computes the result.
-   * 
+   * Answers only when the result is exact, as the browser's MathOptimizer
+   * does; anything else goes to the model.
+   *
    * @param {string} input - The user input to check.
    * @returns {number|null} - The computed result or null if not a math expression.
    */
   const mathRegex = /^(\d+)\s*([+\-*/])\s*(\d+)$/;
   const match = input.match(mathRegex);
-  if (match) {
-    const num1 = Number.parseFloat(match[1]);
-    const operator = match[2];
-    const num2 = Number.parseFloat(match[3]);
-    let result;
-
-    switch (operator) {
-      case '+':
-        result = num1 + num2;
-        break;
-      case '-':
-        result = num1 - num2;
-        break;
-      case '*':
-        result = num1 * num2;
-        break;
-      case '/':
-        // Division by zero would yield Infinity and be reported as a valid
-        // "Math detected!" result; treat it as a normal prompt instead.
-        if (num2 === 0) {
-          return null;
-        }
-        result = num1 / num2;
-        break;
-      default:
-        return null;
-    }
-
-    return result;
+  if (!match) {
+    return null;
   }
-  return null;
+  const num1 = Number(match[1]);
+  const operator = match[2];
+  const num2 = Number(match[3]);
+  // Past 2^53 a number can't be held exactly: 9007199254740993 reads as
+  // 9007199254740992. The browser sends these here, so don't answer them.
+  if (!Number.isSafeInteger(num1) || !Number.isSafeInteger(num2)) {
+    return null;
+  }
+  let result;
+
+  switch (operator) {
+    case '+':
+      result = num1 + num2;
+      break;
+    case '-':
+      result = num1 - num2;
+      break;
+    case '*':
+      result = num1 * num2;
+      break;
+    case '/':
+      // Division by zero would yield Infinity and be reported as a valid
+      // "Math detected!" result; treat it as a normal prompt instead.
+      if (num2 === 0) {
+        return null;
+      }
+      result = num1 / num2;
+      // A quotient that rounds to a whole number without being one isn't exact
+      if (Number.isInteger(result) && num1 % num2 !== 0) {
+        return null;
+      }
+      break;
+    default:
+      return null;
+  }
+
+  // Whole numbers are exact up to 2^53; a sum, difference or product past
+  // that has been rounded (99999999 * 99999999 is 9999999800000001)
+  return Math.abs(result) > Number.MAX_SAFE_INTEGER ? null : result;
 };
 
 // Model energy consumption mapping
@@ -190,7 +206,13 @@ router.post('/', async (req, res) => {
     }
 
     // Sanitize input to prevent injection attacks
-    const sanitizedInput = userInput.trim().substring(0, 1000);
+    const sanitizedInput = userInput.trim();
+    if (sanitizedInput.length > MAX_INPUT_LENGTH) {
+      return res.status(400).json({
+        error: `Invalid input: userInput must be at most ${MAX_INPUT_LENGTH} characters`,
+        percentageSaved: 0
+      });
+    }
 
     // Validate model if provided
     const allowedModels = ['gpt-3.5-turbo', 'gpt-4o'];
@@ -351,3 +373,5 @@ router.get('/co2-savings', (req, res) => {
 });
 
 module.exports = router;
+// Exported for the tests
+module.exports.isMathOptimization = isMathOptimization;
