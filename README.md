@@ -22,7 +22,7 @@ You need Node.js and an OpenAI API key.
 npm install
 cp server/.env.example server/.env     # then set OPENAI_API_KEY
 cp .env.example .env                   # then set REACT_APP_API_BASE_URL=http://localhost:8080
-node server/app.js                     # API on port 8080
+(cd server && node app.js)             # API on port 8080; run it from server/ so it finds server/.env
 npm run dev                            # in a second terminal: web app on port 3000
 ```
 
