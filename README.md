@@ -5,10 +5,33 @@
   <img src="SUSTAINOriginalBlackTransparentCropped.png" alt="SUSTAIN logo">
 </picture>
 
+![The web app answering two math questions locally, with 100% token savings](docs/screenshot.png)
+
 ## Overview
 SUSTAIN is an environmentally-friendly, token-optimized AI wrapper designed to reduce compute costs and increase productivity. By filtering out irrelevant words and phrases from prompts, SUSTAIN minimizes the number of tokens sent to and received from the AI, saving energy and boosting performance.
 
 Our mission is to deliver a sustainable, high-efficiency alternative to major large language models (LLMs) while maintaining powerful AI-driven results.🔋
+
+---
+
+## Run it locally
+
+You need Node.js and an OpenAI API key.
+
+```bash
+npm install
+cp server/.env.example server/.env     # then set OPENAI_API_KEY
+cp .env.example .env                   # then set REACT_APP_API_BASE_URL=http://localhost:8080
+(cd server && node app.js)             # API on port 8080; run it from server/ so it finds server/.env
+npm run dev                            # in a second terminal: web app on port 3000
+```
+
+Without an OpenAI key, math questions still work, because the server answers them itself. Run the tests with `npm test`. For what is kept out of this repository, see `fordevs.txt`.
+
+| Server variable | Default | What it does |
+|---|---|---|
+| `SUSTAIN_MAX_TOKENS` | `100` | Longest response, in tokens |
+| `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS` | `30`, `60000` | Requests allowed per time window |
 
 ---
 
@@ -56,13 +79,13 @@ SUSTAIN is a powerful, straight-to-the-point professional AI assistant.
 ---
 
 ## Roadmap
-- [x] Implement dynamic summarization based on context length
 - [x] Provide additional eco-feedback on overall token savings
 - [x] Enhance the GUI with more user-friendly features and customization options
 - [x] Convert to web app and deploy on Azure
 - [ ] Implement caching for frequently requested queries to reduce API calls
-- [ ] Implement math optimization pipeline
-- [ ] Convert to Android, iOS apps
+- [x] Implement math optimization pipeline
+- [ ] Implement dynamic summarization based on context length
+- [ ] Convert to Android, iOS apps (early prototypes exist, without the token optimization)
 
 ---
 
